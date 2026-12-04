@@ -1,0 +1,43 @@
+# LiDAR surface completion
+
+How accurately can a convolutional network reconstruct a LiDAR surface when 60% of the measured cells are hidden? This CPU experiment uses 110,000 real laser returns from the Autzen Stadium area in Eugene, Oregon. It compares an eight-neighbour inverse-distance interpolator (IDW) with a small network that learns a correction to that interpolator.
+
+![Measured elevations, sparse input, interpolation and CNN reconstruction for the eastern test strip](results/reconstruction.png)
+
+## Results
+
+| Method | Mean absolute error | Root mean squared error |
+| --- | ---: | ---: |
+| Inverse-distance interpolation | 0.976 m | 1.875 m |
+| Interpolation + residual CNN | **0.913 m** | **1.814 m** |
+
+The CNN reduced mean absolute error by **6.5%**. It improved on IDW under each of three random masks on the same held-out strip. Each mask hides 977 of the 1,629 measured test cells. The three masks share locations, so they represent repeated measurements on a single site. [Full per-mask results](results/metrics.json)
+
+## Reproduce the experiment
+
+From the repository root, using Python 3.12 and a CPU, run the following commands.
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python experiment.py
+python -m unittest discover -s tests -v
+```
+
+The first run downloads a 3.7 MB LAS file and verifies its SHA-256. Later runs use the cached file in `data/`. For a fully offline run, place the [pinned LAS file](https://github.com/PDAL/PDAL/raw/refs/tags/2.8.4/test/data/las/autzen_trim.las) at `data/autzen_trim.las` before training. The default experiment uses seed 17 and writes the figure and metrics to `results/`. A short run can use `python experiment.py --epochs 2 --output /tmp/lidar-demo`.
+
+## Experiment design
+
+1. **Make the target.** Rasterize the highest LiDAR return in each 2 m × 2 m cell. This yields a digital surface model that includes structures and vegetation. Cells without an original measurement have no reference height and are excluded from scoring.
+2. **Hold out a region.** Split the raster west to east by width. The western 60% is used for training, the middle 20% for checkpoint selection and the eastern 20% for testing. All masks, neighbourhoods and interpolations are constructed inside their own strip.
+3. **Learn the correction.** Randomly retain 40% of measured cells. IDW estimates the hidden heights using the eight nearest visible cells with weights proportional to inverse squared distance. The CNN sees a 5 × 5 patch with two channels: interpolated heights relative to the centre and a binary observation mask. Two 3 × 3 convolutions with ReLU and a linear head predict a correction in metres. Starting with a zero head reproduces IDW exactly.
+4. **Evaluate.** Train with Huber loss and Adam, drawing a new mask each epoch. Choose the checkpoint with the lowest validation mean absolute error, then evaluate on three fixed test masks. The reference checkpoint was epoch 23 of 24. Both methods have access to the same observations.
+
+The spatial convolutions and residual connection apply ideas from deep learning for image analysis to a 3D sensing problem. Randomly hidden cells are a controlled way to score reconstruction. Occlusions in a real scan can leave larger, clustered gaps, and generalisation to a new flight or city would require another survey.
+
+## Data and related work
+
+Watershed Sciences provided the Autzen survey for the libLAS project in 2010. The experiment downloads the `autzen_trim.las` excerpt distributed with PDAL 2.8.4, and converts its coordinates from feet to metres. [Dataset provenance](https://github.com/PDAL/data/tree/main/autzen) · [Test fixture](https://github.com/PDAL/PDAL/blob/2.8.4/test/data/las/autzen_trim.las)
+
+For comparison with the mobile LiDAR work at Mines Paris, the Paris-rue-Madame paper describes a street-level survey with point-wise semantic and object annotations. Its acquisition geometry and labels make it a separate benchmark. [Serna et al., ICPRAM 2014](https://hal.science/hal-00963812/)
