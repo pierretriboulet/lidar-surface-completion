@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from experiment import scores
+from experiment import conformal_radius, interval_scores, scores
 from model import ResidualCNN
 from terrain import interpolate, make_examples, observation_mask, rasterize, read_autzen, spatial_split
 
@@ -17,9 +17,10 @@ class TerrainTests(unittest.TestCase):
     def test_disjoint_spatial_strips(self):
         grid = np.tile(np.arange(20), (5, 1))
         strips = spatial_split(grid)
-        self.assertEqual([strip.shape[1] for strip in strips], [12, 4, 4])
+        self.assertEqual([strip.shape[1] for strip in strips], [12, 2, 2, 4])
         self.assertLess(strips[0].max(), strips[1].min())
         self.assertLess(strips[1].max(), strips[2].min())
+        self.assertLess(strips[2].max(), strips[3].min())
 
     def test_masks_are_reproducible_and_hide_only_measured_cells(self):
         grid = np.arange(30.0).reshape(5, 6)
@@ -61,6 +62,22 @@ class TerrainTests(unittest.TestCase):
 
 
 class NetworkTests(unittest.TestCase):
+    def test_conformal_radius_uses_finite_sample_correction(self):
+        errors = np.arange(1.0, 10.0)
+        self.assertEqual(conformal_radius(errors, confidence=0.8), 8.0)
+        self.assertEqual(
+            interval_scores(np.array([-8.0, 8.1]), radius=8.0),
+            {"coverage": 0.5, "mean_width_m": 16.0},
+        )
+
+    def test_conformal_radius_rejects_invalid_input(self):
+        with self.assertRaises(ValueError):
+            conformal_radius([])
+        with self.assertRaises(ValueError):
+            conformal_radius([1.0, np.nan])
+        with self.assertRaises(ValueError):
+            conformal_radius([1.0], confidence=1.0)
+
     def test_gradients_of_both_convolutions_and_head(self):
         rng = np.random.default_rng(42)
         model = ResidualCNN()

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -42,6 +43,25 @@ def scores(errors):
             "rmse_m": float(np.sqrt(np.mean(np.square(errors))))}
 
 
+def conformal_radius(errors, confidence=0.9):
+    """Finite-sample split-conformal radius for symmetric intervals."""
+    if not 0 < confidence < 1:
+        raise ValueError("confidence must be strictly between zero and one")
+    residuals = np.abs(np.asarray(errors))
+    if not residuals.size or not np.all(np.isfinite(residuals)):
+        raise ValueError("calibration errors must be finite and non-empty")
+    rank = min(residuals.size, math.ceil((residuals.size + 1) * confidence))
+    return float(np.partition(residuals, rank - 1)[rank - 1])
+
+
+def interval_scores(errors, radius):
+    absolute_errors = np.abs(errors)
+    return {
+        "coverage": float(np.mean(absolute_errors <= radius)),
+        "mean_width_m": 2.0 * radius,
+    }
+
+
 def plot_example(surface, examples, estimate, path):
     import matplotlib
     matplotlib.use("Agg")
@@ -77,9 +97,19 @@ def plot_example(surface, examples, estimate, path):
 def run(data, output, epochs, seed):
     xyz = read_autzen(data)
     surface = rasterize(xyz)
-    training, validation, test = spatial_split(surface)
+    training, validation, calibration, test = spatial_split(surface)
     model, best_epoch, best_mae = train(training, validation, epochs, seed)
     output.mkdir(parents=True, exist_ok=True)
+    calibration_examples = make_examples(
+        calibration, observation_mask(calibration, seed + 150_000)
+    )
+    calibration_estimate = (
+        calibration_examples.baseline + model.predict(calibration_examples.patches)
+    )
+    confidence = 0.9
+    radius = conformal_radius(
+        calibration_estimate - calibration_examples.target, confidence
+    )
     masks = []
     idw_errors, cnn_errors = [], []
     for i in range(3):
@@ -89,7 +119,8 @@ def run(data, output, epochs, seed):
         idw_errors.append(examples.baseline - examples.target)
         cnn_errors.append(estimate - examples.target)
         masks.append({"seed": mask_seed, "hidden_cells": len(estimate),
-                      "idw": scores(idw_errors[-1]), "cnn": scores(cnn_errors[-1])})
+                      "idw": scores(idw_errors[-1]), "cnn": scores(cnn_errors[-1]),
+                      "cnn_interval": interval_scores(cnn_errors[-1], radius)})
         if i == 0:
             plot_example(test, examples, estimate, output / "reconstruction.png")
     metrics = {
@@ -97,9 +128,19 @@ def run(data, output, epochs, seed):
         "validation_cnn_mae_m": best_mae, "points": len(xyz), "cell_m": CELL_M,
         "visible_fraction": 0.4,
         "measured_cells": {name: int(np.isfinite(strip).sum()) for name, strip in
-                           zip(("train", "validation", "test"), (training, validation, test))},
+                           zip(("train", "validation", "calibration", "test"),
+                               (training, validation, calibration, test))},
+        "conformal_interval": {
+            "target_coverage": confidence,
+            "calibration_hidden_cells": len(calibration_estimate),
+            "radius_m": radius,
+            "mean_width_m": 2.0 * radius,
+        },
         "test_masks": masks, "test": {"idw": scores(np.concatenate(idw_errors)),
-                                      "cnn": scores(np.concatenate(cnn_errors))},
+                                      "cnn": scores(np.concatenate(cnn_errors)),
+                                      "cnn_interval": interval_scores(
+                                          np.concatenate(cnn_errors), radius
+                                      )},
     }
     (output / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
     return metrics
@@ -118,7 +159,13 @@ def main():
         metrics = run(args.data, args.output, args.epochs, args.seed)
     print(f"Validation selected epoch {metrics['selected_epoch']} of {args.epochs}.")
     for method, result in metrics["test"].items():
-        print(f"{method.upper():>3}   MAE {result['mae_m']:.3f} m   RMSE {result['rmse_m']:.3f} m")
+        if "mae_m" in result:
+            print(f"{method.upper():>3}   MAE {result['mae_m']:.3f} m   RMSE {result['rmse_m']:.3f} m")
+    interval = metrics["test"]["cnn_interval"]
+    print(
+        f"90% interval   coverage {interval['coverage']:.1%}   "
+        f"mean width {interval['mean_width_m']:.3f} m"
+    )
 
 
 if __name__ == "__main__":

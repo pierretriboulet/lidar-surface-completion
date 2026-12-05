@@ -49,9 +49,13 @@ def rasterize(xyz: np.ndarray, cell_m: float = CELL_M) -> np.ndarray:
 
 
 def spatial_split(surface):
-    """West, centre and east strips are separated before any interpolation."""
+    """Return disjoint train, selection, calibration and test strips."""
     width = surface.shape[1]
-    return np.split(surface, [width * 6 // 10, width * 8 // 10], axis=1)
+    return np.split(
+        surface,
+        [width * 6 // 10, width * 7 // 10, width * 8 // 10],
+        axis=1,
+    )
 
 
 def observation_mask(surface, seed, keep=0.4):
