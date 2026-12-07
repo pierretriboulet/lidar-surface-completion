@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from experiment import conformal_radius, interval_scores, scores
+from experiment import calibration_curve, conformal_radius, interval_scores, scores
 from model import ResidualCNN
 from terrain import interpolate, make_examples, observation_mask, rasterize, read_autzen, spatial_split
 
@@ -77,6 +77,21 @@ class NetworkTests(unittest.TestCase):
             conformal_radius([1.0, np.nan])
         with self.assertRaises(ValueError):
             conformal_radius([1.0], confidence=1.0)
+
+    def test_calibration_curve_reports_coverage_and_monotone_width(self):
+        curve = calibration_curve(
+            np.arange(1.0, 10.0),
+            np.array([0.5, 2.5, 8.5]),
+            confidences=(0.5, 0.8),
+        )
+        self.assertEqual(
+            [point["target_coverage"] for point in curve], [0.5, 0.8]
+        )
+        np.testing.assert_allclose(
+            [point["coverage"] for point in curve], [2 / 3, 2 / 3]
+        )
+        self.assertEqual([point["radius_m"] for point in curve], [5.0, 8.0])
+        self.assertLess(curve[0]["mean_width_m"], curve[1]["mean_width_m"])
 
     def test_gradients_of_both_convolutions_and_head(self):
         rng = np.random.default_rng(42)

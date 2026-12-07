@@ -62,6 +62,23 @@ def interval_scores(errors, radius):
     }
 
 
+def calibration_curve(
+    calibration_errors,
+    test_errors,
+    confidences=(0.5, 0.8, 0.9, 0.95),
+):
+    """Evaluate conformal coverage and width at several confidence levels."""
+    points = []
+    for confidence in confidences:
+        radius = conformal_radius(calibration_errors, confidence)
+        points.append({
+            "target_coverage": confidence,
+            "radius_m": radius,
+            **interval_scores(test_errors, radius),
+        })
+    return points
+
+
 def plot_example(surface, examples, estimate, path):
     import matplotlib
     matplotlib.use("Agg")
@@ -94,6 +111,37 @@ def plot_example(surface, examples, estimate, path):
     plt.close(fig)
 
 
+def plot_calibration(curve, path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    nominal = [point["target_coverage"] for point in curve]
+    observed = [point["coverage"] for point in curve]
+    widths = [point["mean_width_m"] for point in curve]
+
+    fig, coverage_axis = plt.subplots(figsize=(6.3, 4.2), layout="constrained")
+    coverage_axis.plot([0, 1], [0, 1], "--", color="0.55", label="Ideal")
+    coverage_axis.plot(
+        nominal, observed, "o-", color="#4c78a8", label="Observed coverage"
+    )
+    coverage_axis.set(
+        xlabel="Nominal coverage",
+        ylabel="Observed coverage",
+        xlim=(0.45, 1.0),
+        ylim=(0.45, 1.0),
+    )
+    coverage_axis.grid(alpha=0.25)
+    coverage_axis.legend(loc="upper left")
+
+    width_axis = coverage_axis.twinx()
+    width_axis.plot(nominal, widths, "s:", color="#e45756", label="Interval width")
+    width_axis.set_ylabel("Mean interval width (m)", color="#e45756")
+    width_axis.tick_params(axis="y", labelcolor="#e45756")
+    fig.savefig(path, dpi=145)
+    plt.close(fig)
+
+
 def run(data, output, epochs, seed):
     xyz = read_autzen(data)
     surface = rasterize(xyz)
@@ -107,9 +155,8 @@ def run(data, output, epochs, seed):
         calibration_examples.baseline + model.predict(calibration_examples.patches)
     )
     confidence = 0.9
-    radius = conformal_radius(
-        calibration_estimate - calibration_examples.target, confidence
-    )
+    calibration_errors = calibration_estimate - calibration_examples.target
+    radius = conformal_radius(calibration_errors, confidence)
     masks = []
     idw_errors, cnn_errors = [], []
     for i in range(3):
@@ -123,6 +170,9 @@ def run(data, output, epochs, seed):
                       "cnn_interval": interval_scores(cnn_errors[-1], radius)})
         if i == 0:
             plot_example(test, examples, estimate, output / "reconstruction.png")
+    combined_cnn_errors = np.concatenate(cnn_errors)
+    curve = calibration_curve(calibration_errors, combined_cnn_errors)
+    plot_calibration(curve, output / "calibration.png")
     metrics = {
         "seed": seed, "epochs": epochs, "selected_epoch": best_epoch,
         "validation_cnn_mae_m": best_mae, "points": len(xyz), "cell_m": CELL_M,
@@ -136,10 +186,11 @@ def run(data, output, epochs, seed):
             "radius_m": radius,
             "mean_width_m": 2.0 * radius,
         },
+        "calibration_curve": curve,
         "test_masks": masks, "test": {"idw": scores(np.concatenate(idw_errors)),
                                       "cnn": scores(np.concatenate(cnn_errors)),
                                       "cnn_interval": interval_scores(
-                                          np.concatenate(cnn_errors), radius
+                                          combined_cnn_errors, radius
                                       )},
     }
     (output / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")

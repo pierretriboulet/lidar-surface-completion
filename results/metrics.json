@@ -18,6 +18,32 @@
     "radius_m": 3.3960053077038594,
     "mean_width_m": 6.792010615407719
   },
+  "calibration_curve": [
+    {
+      "target_coverage": 0.5,
+      "radius_m": 0.23725154758827216,
+      "coverage": 0.5353121801432958,
+      "mean_width_m": 0.4745030951765443
+    },
+    {
+      "target_coverage": 0.8,
+      "radius_m": 1.581196223815823,
+      "coverage": 0.8113271920846128,
+      "mean_width_m": 3.162392447631646
+    },
+    {
+      "target_coverage": 0.9,
+      "radius_m": 3.3960053077038594,
+      "coverage": 0.9290344592289321,
+      "mean_width_m": 6.792010615407719
+    },
+    {
+      "target_coverage": 0.95,
+      "radius_m": 4.996728087093743,
+      "coverage": 0.9669054930058001,
+      "mean_width_m": 9.993456174187486
+    }
+  ],
   "test_masks": [
     {
       "seed": 200017,
