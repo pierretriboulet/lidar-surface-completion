@@ -35,6 +35,12 @@ The 90% interval can also adapt its width to the input. Its local scale is the s
 
 The adaptive interval reduces mean width by **48.1%** on the held-out strip while retaining aggregate coverage above 90%. Coverage on the three masks is 92.7%, 88.7% and 92.8%. Split conformal coverage is marginal over examples; it does not promise 90% coverage separately for every mask or terrain subset.
 
+### What happens when gaps cluster?
+
+The optional tile benchmark varies how measurements disappear from the test strip. With `--test-block-cells 5`, it divides the raster into 5 × 5 cell tiles (10 m × 10 m), shuffles the occupied tiles and keeps measured cells tile by tile. If the visibility budget ends inside a tile, it samples the remaining quota uniformly within that tile. Both experiments use the same number of visible cells per mask, training and calibration data, checkpoint selection procedure and test seeds.
+
+Compare CNN mean absolute error, adaptive interval width and empirical coverage between runs. This tests how well calibration learned with random point masks transfers to clustered gaps on the same flight.
+
 ## Reproduce the experiment
 
 From the repository root, using Python 3.12 and a CPU, run the following commands.
@@ -44,10 +50,13 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python experiment.py
+python experiment.py --test-block-cells 5
 python -m unittest discover -s tests -v
 ```
 
 The first run downloads a 3.7 MB LAS file and verifies its SHA-256. Later runs use the cached file in `data/`. For a fully offline run, place the [pinned LAS file](https://github.com/PDAL/PDAL/raw/refs/tags/2.8.4/test/data/las/autzen_trim.las) at `data/autzen_trim.las` before training. The default experiment uses seed 17 and writes the figure and metrics to `results/`. A short run can use `python experiment.py --epochs 2 --output /tmp/lidar-demo`.
+
+The tile experiment produces `metrics.json`, `reconstruction.png` and `calibration.png` locally in `results/blocks-5/`. The JSON records the tile side in `test_mask_block_cells` for clustered masks. Point-mask results use the original schema and correspond to a side of one cell. Use `--test-block-cells N` to vary the tile side in units of 2 m raster cells.
 
 ## Experiment design
 
