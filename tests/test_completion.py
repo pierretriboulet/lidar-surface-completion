@@ -4,7 +4,14 @@ from pathlib import Path
 
 import numpy as np
 
-from experiment import scores
+from experiment import (
+    adaptive_interval_scores,
+    calibration_curve,
+    conformal_radius,
+    interval_scores,
+    local_roughness,
+    scores,
+)
 from model import ResidualCNN
 from terrain import interpolate, make_examples, observation_mask, rasterize, read_autzen, spatial_split
 
@@ -17,9 +24,10 @@ class TerrainTests(unittest.TestCase):
     def test_disjoint_spatial_strips(self):
         grid = np.tile(np.arange(20), (5, 1))
         strips = spatial_split(grid)
-        self.assertEqual([strip.shape[1] for strip in strips], [12, 4, 4])
+        self.assertEqual([strip.shape[1] for strip in strips], [12, 2, 2, 4])
         self.assertLess(strips[0].max(), strips[1].min())
         self.assertLess(strips[1].max(), strips[2].min())
+        self.assertLess(strips[2].max(), strips[3].min())
 
     def test_masks_are_reproducible_and_hide_only_measured_cells(self):
         grid = np.arange(30.0).reshape(5, 6)
@@ -61,6 +69,56 @@ class TerrainTests(unittest.TestCase):
 
 
 class NetworkTests(unittest.TestCase):
+    def test_conformal_radius_uses_finite_sample_correction(self):
+        errors = np.arange(1.0, 10.0)
+        self.assertEqual(conformal_radius(errors, confidence=0.8), 8.0)
+        self.assertEqual(
+            interval_scores(np.array([-8.0, 8.1]), radius=8.0),
+            {"coverage": 0.5, "mean_width_m": 16.0},
+        )
+
+    def test_conformal_radius_rejects_invalid_input(self):
+        with self.assertRaises(ValueError):
+            conformal_radius([])
+        with self.assertRaises(ValueError):
+            conformal_radius([1.0, np.nan])
+        with self.assertRaises(ValueError):
+            conformal_radius([1.0], confidence=1.0)
+
+    def test_calibration_curve_reports_coverage_and_monotone_width(self):
+        curve = calibration_curve(
+            np.arange(1.0, 10.0),
+            np.array([0.5, 2.5, 8.5]),
+            confidences=(0.5, 0.8),
+        )
+        self.assertEqual(
+            [point["target_coverage"] for point in curve], [0.5, 0.8]
+        )
+        np.testing.assert_allclose(
+            [point["coverage"] for point in curve], [2 / 3, 2 / 3]
+        )
+        self.assertEqual([point["radius_m"] for point in curve], [5.0, 8.0])
+        self.assertLess(curve[0]["mean_width_m"], curve[1]["mean_width_m"])
+
+    def test_local_roughness_has_floor_and_uses_relief_channel(self):
+        patches = np.zeros((2, 5, 5, 2), dtype=np.float32)
+        patches[1, ..., 0] = np.arange(25).reshape(5, 5) / 5.0
+        scales = local_roughness(patches)
+        self.assertEqual(scales[0], 0.25)
+        self.assertGreater(scales[1], scales[0])
+        patches[1, ..., 1] = 1
+        np.testing.assert_equal(local_roughness(patches), scales)
+
+    def test_adaptive_interval_scores_use_per_example_widths(self):
+        result = adaptive_interval_scores(
+            errors=np.array([0.2, 2.0]),
+            scales=np.array([0.25, 2.0]),
+            multiplier=1.0,
+        )
+        self.assertEqual(result, {"coverage": 1.0, "mean_width_m": 2.25})
+        with self.assertRaises(ValueError):
+            adaptive_interval_scores([1.0], [1.0, 2.0], 1.0)
+
     def test_gradients_of_both_convolutions_and_head(self):
         rng = np.random.default_rng(42)
         model = ResidualCNN()
