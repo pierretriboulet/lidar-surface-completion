@@ -4,7 +4,14 @@ from pathlib import Path
 
 import numpy as np
 
-from experiment import calibration_curve, conformal_radius, interval_scores, scores
+from experiment import (
+    adaptive_interval_scores,
+    calibration_curve,
+    conformal_radius,
+    interval_scores,
+    local_roughness,
+    scores,
+)
 from model import ResidualCNN
 from terrain import interpolate, make_examples, observation_mask, rasterize, read_autzen, spatial_split
 
@@ -92,6 +99,25 @@ class NetworkTests(unittest.TestCase):
         )
         self.assertEqual([point["radius_m"] for point in curve], [5.0, 8.0])
         self.assertLess(curve[0]["mean_width_m"], curve[1]["mean_width_m"])
+
+    def test_local_roughness_has_floor_and_uses_relief_channel(self):
+        patches = np.zeros((2, 5, 5, 2), dtype=np.float32)
+        patches[1, ..., 0] = np.arange(25).reshape(5, 5) / 5.0
+        scales = local_roughness(patches)
+        self.assertEqual(scales[0], 0.25)
+        self.assertGreater(scales[1], scales[0])
+        patches[1, ..., 1] = 1
+        np.testing.assert_equal(local_roughness(patches), scales)
+
+    def test_adaptive_interval_scores_use_per_example_widths(self):
+        result = adaptive_interval_scores(
+            errors=np.array([0.2, 2.0]),
+            scales=np.array([0.25, 2.0]),
+            multiplier=1.0,
+        )
+        self.assertEqual(result, {"coverage": 1.0, "mean_width_m": 2.25})
+        with self.assertRaises(ValueError):
+            adaptive_interval_scores([1.0], [1.0, 2.0], 1.0)
 
     def test_gradients_of_both_convolutions_and_head(self):
         rng = np.random.default_rng(42)

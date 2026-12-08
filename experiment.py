@@ -9,7 +9,15 @@ import numpy as np
 from threadpoolctl import threadpool_limits
 
 from model import ResidualCNN
-from terrain import CELL_M, make_examples, observation_mask, rasterize, read_autzen, spatial_split
+from terrain import (
+    CELL_M,
+    RELIEF_SCALE_M,
+    make_examples,
+    observation_mask,
+    rasterize,
+    read_autzen,
+    spatial_split,
+)
 
 
 ROOT = Path(__file__).resolve().parent
@@ -59,6 +67,30 @@ def interval_scores(errors, radius):
     return {
         "coverage": float(np.mean(absolute_errors <= radius)),
         "mean_width_m": 2.0 * radius,
+    }
+
+
+def local_roughness(patches, floor_m=0.25):
+    """Input-only local relief scale used to adapt conformal intervals."""
+    if patches.ndim != 4 or patches.shape[-1] < 1:
+        raise ValueError("patches must have shape (examples, rows, columns, channels)")
+    if floor_m <= 0:
+        raise ValueError("floor_m must be positive")
+    relief_m = patches[..., 0] * RELIEF_SCALE_M
+    return np.maximum(np.std(relief_m, axis=(1, 2)), floor_m)
+
+
+def adaptive_interval_scores(errors, scales, multiplier):
+    errors = np.asarray(errors)
+    scales = np.asarray(scales)
+    if errors.shape != scales.shape:
+        raise ValueError("errors and scales must have the same shape")
+    if multiplier < 0 or np.any(scales <= 0):
+        raise ValueError("multiplier and scales must be nonnegative and positive")
+    radii = multiplier * scales
+    return {
+        "coverage": float(np.mean(np.abs(errors) <= radii)),
+        "mean_width_m": float(np.mean(2.0 * radii)),
     }
 
 
@@ -157,20 +189,31 @@ def run(data, output, epochs, seed):
     confidence = 0.9
     calibration_errors = calibration_estimate - calibration_examples.target
     radius = conformal_radius(calibration_errors, confidence)
+    calibration_scales = local_roughness(calibration_examples.patches)
+    roughness_multiplier = conformal_radius(
+        calibration_errors / calibration_scales, confidence
+    )
     masks = []
-    idw_errors, cnn_errors = [], []
+    idw_errors, cnn_errors, test_scales = [], [], []
     for i in range(3):
         mask_seed = seed + 200_000 + i
         examples = make_examples(test, observation_mask(test, mask_seed))
         estimate = examples.baseline + model.predict(examples.patches)
         idw_errors.append(examples.baseline - examples.target)
         cnn_errors.append(estimate - examples.target)
+        test_scales.append(local_roughness(examples.patches))
         masks.append({"seed": mask_seed, "hidden_cells": len(estimate),
                       "idw": scores(idw_errors[-1]), "cnn": scores(cnn_errors[-1]),
-                      "cnn_interval": interval_scores(cnn_errors[-1], radius)})
+                      "cnn_interval": interval_scores(cnn_errors[-1], radius),
+                      "adaptive_cnn_interval": adaptive_interval_scores(
+                          cnn_errors[-1],
+                          test_scales[-1],
+                          roughness_multiplier,
+                      )})
         if i == 0:
             plot_example(test, examples, estimate, output / "reconstruction.png")
     combined_cnn_errors = np.concatenate(cnn_errors)
+    combined_test_scales = np.concatenate(test_scales)
     curve = calibration_curve(calibration_errors, combined_cnn_errors)
     plot_calibration(curve, output / "calibration.png")
     metrics = {
@@ -185,6 +228,16 @@ def run(data, output, epochs, seed):
             "calibration_hidden_cells": len(calibration_estimate),
             "radius_m": radius,
             "mean_width_m": 2.0 * radius,
+        },
+        "adaptive_conformal_interval": {
+            "target_coverage": confidence,
+            "roughness_floor_m": 0.25,
+            "normalized_score_quantile": roughness_multiplier,
+            **adaptive_interval_scores(
+                combined_cnn_errors,
+                combined_test_scales,
+                roughness_multiplier,
+            ),
         },
         "calibration_curve": curve,
         "test_masks": masks, "test": {"idw": scores(np.concatenate(idw_errors)),
@@ -216,6 +269,11 @@ def main():
     print(
         f"90% interval   coverage {interval['coverage']:.1%}   "
         f"mean width {interval['mean_width_m']:.3f} m"
+    )
+    adaptive = metrics["adaptive_conformal_interval"]
+    print(
+        f"Adaptive 90%   coverage {adaptive['coverage']:.1%}   "
+        f"mean width {adaptive['mean_width_m']:.3f} m"
     )
 
 

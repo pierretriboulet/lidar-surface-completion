@@ -18,6 +18,13 @@
     "radius_m": 3.3960053077038594,
     "mean_width_m": 6.792010615407719
   },
+  "adaptive_conformal_interval": {
+    "target_coverage": 0.9,
+    "roughness_floor_m": 0.25,
+    "normalized_score_quantile": 1.2457346577882777,
+    "coverage": 0.9143636983964517,
+    "mean_width_m": 3.528324604034424
+  },
   "calibration_curve": [
     {
       "target_coverage": 0.5,
@@ -59,6 +66,10 @@
       "cnn_interval": {
         "coverage": 0.9437052200614124,
         "mean_width_m": 6.792010615407719
+      },
+      "adaptive_cnn_interval": {
+        "coverage": 0.9273285568065507,
+        "mean_width_m": 3.5994067192077637
       }
     },
     {
@@ -75,6 +86,10 @@
       "cnn_interval": {
         "coverage": 0.9068577277379734,
         "mean_width_m": 6.792010615407719
+      },
+      "adaptive_cnn_interval": {
+        "coverage": 0.887410440122825,
+        "mean_width_m": 3.460867166519165
       }
     },
     {
@@ -91,6 +106,10 @@
       "cnn_interval": {
         "coverage": 0.9365404298874105,
         "mean_width_m": 6.792010615407719
+      },
+      "adaptive_cnn_interval": {
+        "coverage": 0.9283520982599796,
+        "mean_width_m": 3.524700403213501
       }
     }
   ],

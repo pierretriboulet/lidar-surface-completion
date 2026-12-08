@@ -26,6 +26,15 @@ A split-conformal interval, calibrated for 90% coverage on a separate geographic
 
 The calibration curve exposes the accuracy–uncertainty trade-off: higher requested coverage requires wider intervals.
 
+The 90% interval can also adapt its width to the input. Its local scale is the standard deviation of the 5 × 5 relief patch, floored at 0.25 m. Calibration is then applied to the absolute error divided by that scale.
+
+| 90% interval | Observed coverage | Mean width |
+| --- | ---: | ---: |
+| Constant radius | 92.9% | 6.792 m |
+| Local-roughness adaptive | 91.4% | **3.528 m** |
+
+The adaptive interval reduces mean width by **48.1%** on the held-out strip while retaining aggregate coverage above 90%. Coverage on the three masks is 92.7%, 88.7% and 92.8%. Split conformal coverage is marginal over examples; it does not promise 90% coverage separately for every mask or terrain subset.
+
 ## Reproduce the experiment
 
 From the repository root, using Python 3.12 and a CPU, run the following commands.
@@ -45,7 +54,7 @@ The first run downloads a 3.7 MB LAS file and verifies its SHA-256. Later runs u
 1. **Make the target.** Rasterize the highest LiDAR return in each 2 m × 2 m cell. This yields a digital surface model that includes structures and vegetation. Cells without an original measurement have no reference height and are excluded from scoring.
 2. **Hold out regions.** Split the raster west to east by width. The western 60% is used for training, followed by 10% for checkpoint selection, 10% for conformal calibration and the eastern 20% for testing. All masks, neighbourhoods and interpolations are constructed inside their own strip.
 3. **Learn the correction.** Randomly retain 40% of measured cells. IDW estimates the hidden heights using the eight nearest visible cells with weights proportional to inverse squared distance. The CNN sees a 5 × 5 patch with two channels: interpolated heights relative to the centre and a binary observation mask. Two 3 × 3 convolutions with ReLU and a linear head predict a correction in metres. Starting with a zero head reproduces IDW exactly.
-4. **Calibrate uncertainty.** Compute absolute residuals on the calibration strip and take finite-sample corrected quantiles. Adding and subtracting each radius from every CNN prediction creates symmetric split-conformal intervals without retraining the network.
+4. **Calibrate uncertainty.** Compute absolute residuals on the calibration strip and take finite-sample corrected quantiles. Adding and subtracting each radius from every CNN prediction creates symmetric split-conformal intervals without retraining the network. A normalized variant divides calibration errors by an input-only local-roughness scale to obtain narrower intervals on smoother areas.
 5. **Evaluate.** Train with Huber loss and Adam, drawing a new mask each epoch. Choose the checkpoint with the lowest validation mean absolute error, then evaluate point errors, interval coverage and interval width on three fixed test masks. The reference checkpoint was epoch 19 of 24. Both point methods have access to the same observations.
 
 The spatial convolutions and residual connection apply ideas from deep learning for image analysis to a 3D sensing problem. The calibration step connects the experiment to statistical learning and uncertainty quantification. Randomly hidden cells are a controlled way to score reconstruction. The nominal conformal guarantee relies on exchangeable calibration and test errors; the spatial split is deliberately stricter and the reported 92.9% is an empirical result for this held-out strip. Occlusions in a real scan can leave larger, clustered gaps, and generalisation to a new flight or city would require another survey.

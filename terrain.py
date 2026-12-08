@@ -16,6 +16,7 @@ SHA256 = "3d351885f3aa03d5ac92358037ba0b850ea4f56f644ffcc56d57cd5d830aaf75"
 CELL_M = 2.0
 FOOT_M = 0.3048
 PATCH = 5
+RELIEF_SCALE_M = 5.0
 
 
 def read_autzen(path: Path) -> np.ndarray:
@@ -106,6 +107,6 @@ def make_examples(surface, observed):
     levels = sliding_window_view(np.pad(filled, radius, mode="edge"), (PATCH, PATCH))[coords]
     masks = sliding_window_view(np.pad(observed, radius), (PATCH, PATCH))[coords]
     # Local relief in units of 5 m makes the input invariant to a vertical offset.
-    relief = (levels - baseline[:, None, None]) / 5.0
+    relief = (levels - baseline[:, None, None]) / RELIEF_SCALE_M
     patches = np.stack((relief, masks), axis=-1).astype(np.float32)
     return Examples(patches, surface[coords], baseline, coords, sparse)
