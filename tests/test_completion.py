@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -10,6 +11,7 @@ from experiment import (
     conformal_radius,
     interval_scores,
     local_roughness,
+    run,
     scores,
 )
 from model import ResidualCNN
@@ -36,6 +38,47 @@ class TerrainTests(unittest.TestCase):
         np.testing.assert_equal(mask, observation_mask(grid, 41))
         self.assertFalse(mask[1, 1])
         self.assertEqual(mask.sum(), round(29 * 0.4))
+
+    def test_one_cell_tiles_preserve_seeded_point_sampling(self):
+        grid = np.arange(35.0).reshape(5, 7)
+        grid[0, 3] = np.nan
+        measured = np.flatnonzero(np.isfinite(grid))
+        expected = np.zeros_like(grid, dtype=bool)
+        chosen = np.random.default_rng(23).choice(measured, 14, replace=False)
+        expected.flat[chosen] = True
+        np.testing.assert_equal(observation_mask(grid, 23, block_cells=1), expected)
+
+    def test_tile_mask_matches_budget_with_holes_and_partial_edge_tiles(self):
+        grid = np.arange(80.0).reshape(8, 10)
+        grid[1, 2:6] = np.nan
+        grid[6:, :3] = np.nan
+        measured = np.isfinite(grid)
+        mask = observation_mask(grid, 23, block_cells=3)
+        self.assertEqual(mask.sum(), round(measured.sum() * 0.4))
+        self.assertFalse(np.any(mask & ~measured))
+        np.testing.assert_equal(mask, observation_mask(-grid, 23, block_cells=3))
+        self.assertFalse(np.array_equal(mask, observation_mask(grid, 19, block_cells=3)))
+
+        mixed = full = empty = 0
+        for row in range(0, grid.shape[0], 3):
+            for col in range(0, grid.shape[1], 3):
+                tile = np.s_[row:row + 3, col:col + 3]
+                tile_mask = mask[tile][measured[tile]]
+                if tile_mask.size:
+                    full += int(tile_mask.all())
+                    empty += int(not tile_mask.any())
+                    mixed += int(tile_mask.any() and not tile_mask.all())
+        self.assertGreater(full, 0)
+        self.assertGreater(empty, 0)
+        self.assertLessEqual(mixed, 1)
+
+    def test_tile_mask_handles_single_tile_and_validates_side(self):
+        grid = np.array([[2.0, np.nan, 3.0]])
+        for keep in (0.01, 0.99):
+            self.assertEqual(observation_mask(grid, 0, keep, block_cells=5).sum(), 1)
+        for side in (0, -2, 1.5):
+            with self.subTest(side=side), self.assertRaises(ValueError):
+                observation_mask(grid, 0, block_cells=side)
 
     def test_idw_keeps_observations_and_handles_few_neighbors(self):
         sparse = np.array([[2.0, np.nan, 6.0]])
@@ -69,6 +112,27 @@ class TerrainTests(unittest.TestCase):
 
 
 class NetworkTests(unittest.TestCase):
+    def test_block_experiment_changes_test_errors_with_fixed_calibration(self):
+        y, x = np.indices((14, 50))
+        xyz = np.column_stack((2 * x.ravel(), 2 * y.ravel(), (x % 5 + y % 3).ravel()))
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("experiment.read_autzen", return_value=xyz),
+        ):
+            root = Path(directory)
+            points = run(root / "synthetic.las", root / "points", 1, 17)
+            blocks = run(root / "synthetic.las", root / "blocks", 1, 17, test_block_cells=3)
+        self.assertNotIn("test_mask_block_cells", points)
+        self.assertEqual(blocks["test_mask_block_cells"], 3)
+        for field in ("selected_epoch", "validation_cnn_mae_m", "conformal_interval"):
+            self.assertEqual(points[field], blocks[field])
+        self.assertEqual(points["adaptive_conformal_interval"]["normalized_score_quantile"],
+                         blocks["adaptive_conformal_interval"]["normalized_score_quantile"])
+        for point_mask, block_mask in zip(points["test_masks"], blocks["test_masks"]):
+            self.assertEqual(point_mask["seed"], block_mask["seed"])
+            self.assertEqual(point_mask["hidden_cells"], block_mask["hidden_cells"])
+        self.assertNotEqual(points["test"]["cnn"]["mae_m"], blocks["test"]["cnn"]["mae_m"])
+
     def test_conformal_radius_uses_finite_sample_correction(self):
         errors = np.arange(1.0, 10.0)
         self.assertEqual(conformal_radius(errors, confidence=0.8), 8.0)

@@ -59,12 +59,27 @@ def spatial_split(surface):
     )
 
 
-def observation_mask(surface, seed, keep=0.4):
+def observation_mask(surface, seed, keep=0.4, *, block_cells=1):
+    """Keep a fixed budget of measured cells, individually or in square tiles."""
+    if not isinstance(block_cells, (int, np.integer)) or block_cells < 1:
+        raise ValueError("block_cells must be a positive integer")
     cells = np.flatnonzero(np.isfinite(surface))
     if cells.size < 2 or not 0 < keep < 1:
         raise ValueError("Need at least two measured cells and 0 < keep < 1.")
     count = min(cells.size - 1, max(1, round(keep * cells.size)))
-    selected = np.random.default_rng(seed).choice(cells, count, replace=False)
+    rng = np.random.default_rng(seed)
+    if block_cells == 1:
+        selected = rng.choice(cells, count, replace=False)
+    else:
+        side = min(int(block_cells), max(surface.shape))
+        rows, cols = np.unravel_index(cells, surface.shape)
+        tile_columns = (surface.shape[1] + side - 1) // side
+        tile_ids = (rows // side) * tile_columns + cols // side
+        tiles, membership = np.unique(tile_ids, return_inverse=True)
+        tile_priority = rng.permutation(tiles.size)
+        # A random order within each tile avoids favouring one side of the final tile.
+        order = np.lexsort((rng.permutation(cells.size), tile_priority[membership]))
+        selected = cells[order[:count]]
     observed = np.zeros(surface.shape, dtype=bool)
     observed.flat[selected] = True
     return observed

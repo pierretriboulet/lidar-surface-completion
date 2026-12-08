@@ -151,6 +151,7 @@ def plot_calibration(curve, path):
     nominal = [point["target_coverage"] for point in curve]
     observed = [point["coverage"] for point in curve]
     widths = [point["mean_width_m"] for point in curve]
+    lowest_coverage = min([0.5, *observed])
 
     fig, coverage_axis = plt.subplots(figsize=(6.3, 4.2), layout="constrained")
     coverage_axis.plot([0, 1], [0, 1], "--", color="0.55", label="Ideal")
@@ -161,7 +162,7 @@ def plot_calibration(curve, path):
         xlabel="Nominal coverage",
         ylabel="Observed coverage",
         xlim=(0.45, 1.0),
-        ylim=(0.45, 1.0),
+        ylim=(max(0.0, lowest_coverage - 0.05), 1.0),
     )
     coverage_axis.grid(alpha=0.25)
     coverage_axis.legend(loc="upper left")
@@ -174,7 +175,7 @@ def plot_calibration(curve, path):
     plt.close(fig)
 
 
-def run(data, output, epochs, seed):
+def run(data, output, epochs, seed, *, test_block_cells=1):
     xyz = read_autzen(data)
     surface = rasterize(xyz)
     training, validation, calibration, test = spatial_split(surface)
@@ -197,7 +198,8 @@ def run(data, output, epochs, seed):
     idw_errors, cnn_errors, test_scales = [], [], []
     for i in range(3):
         mask_seed = seed + 200_000 + i
-        examples = make_examples(test, observation_mask(test, mask_seed))
+        observed = observation_mask(test, mask_seed, block_cells=test_block_cells)
+        examples = make_examples(test, observed)
         estimate = examples.baseline + model.predict(examples.patches)
         idw_errors.append(examples.baseline - examples.target)
         cnn_errors.append(estimate - examples.target)
@@ -246,6 +248,8 @@ def run(data, output, epochs, seed):
                                           combined_cnn_errors, radius
                                       )},
     }
+    if test_block_cells > 1:
+        metrics["test_mask_block_cells"] = int(test_block_cells)
     (output / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
     return metrics
 
@@ -253,15 +257,27 @@ def run(data, output, epochs, seed):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=ROOT / "data/autzen_trim.las")
-    parser.add_argument("--output", type=Path, default=ROOT / "results")
+    parser.add_argument("--output", type=Path,
+                        help="Output directory (default: results/ or results/blocks-N/ for tiles).")
     parser.add_argument("--epochs", type=int, default=24)
     parser.add_argument("--seed", type=int, default=17)
+    parser.add_argument("--test-block-cells", type=int, default=1, metavar="N",
+                        help="Side of a square test-mask tile in cells (default: 1).")
     args = parser.parse_args()
     if args.epochs < 1:
         parser.error("--epochs must be positive")
+    if args.test_block_cells < 1:
+        parser.error("--test-block-cells must be positive")
+    output = args.output
+    if output is None:
+        output = ROOT / "results"
+        if args.test_block_cells > 1:
+            output = output / f"blocks-{args.test_block_cells}"
     with threadpool_limits(limits=1, user_api="blas"):
-        metrics = run(args.data, args.output, args.epochs, args.seed)
+        metrics = run(args.data, output, args.epochs, args.seed,
+                      test_block_cells=args.test_block_cells)
     print(f"Validation selected epoch {metrics['selected_epoch']} of {args.epochs}.")
+    print(f"Test mask tiles are {args.test_block_cells} × {args.test_block_cells} cells.")
     for method, result in metrics["test"].items():
         if "mae_m" in result:
             print(f"{method.upper():>3}   MAE {result['mae_m']:.3f} m   RMSE {result['rmse_m']:.3f} m")
