@@ -1,5 +1,6 @@
 """Site-level splits, deterministic tiling, and controlled observation masks."""
 import json
+import hashlib
 from pathlib import Path
 import numpy as np
 from scipy.ndimage import gaussian_filter
@@ -60,19 +61,24 @@ def load_sites(manifest=None, autzen=Path("data/autzen_trim.las")):
     path = Path(manifest)
     records = json.loads(path.read_text())
     out = {s:[] for s in ("train","val","test")}
-    groups, paths = {}, set()
+    groups, paths, names = {}, set(), set()
     for rec in records:
         split, site = rec["split"], rec["site"]
         file = (path.parent/rec["path"]).resolve()
         group = rec.get("region",site)
-        if split not in out or (group in groups and groups[group]!=split) or file in paths:
+        if split not in out or (group in groups and groups[group]!=split) or file in paths or site in names:
             raise ValueError(f"invalid split or repeated region/file: {rec}")
         groups[group] = split
         paths.add(file)
+        names.add(site)
+        if rec.get('raster_sha256'):
+            with file.open('rb') as stream:
+                if hashlib.file_digest(stream,'sha256').hexdigest()!=rec['raster_sha256']:
+                    raise ValueError(f'Raster checksum mismatch: {file}')
         if float(rec.get("cell_m",2)) != 2:
             raise ValueError("v2 expects 2 m DSM grids")
         z = np.load(file, allow_pickle=False)
-        if z.ndim!=2 or not np.issubdtype(z.dtype,np.number):
+        if z.ndim!=2 or not np.issubdtype(z.dtype,np.floating) or np.isinf(z).any():
             raise ValueError(f"expected numeric 2D NPY: {file}")
         out[split].append((site,z.astype(np.float32)))
     if not all(out.values()):
