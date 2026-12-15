@@ -6,6 +6,10 @@ import numpy as np
 import torch
 from .data import load_sites, tile_sites, mask_surface, features, classical, PATTERNS
 from .model import GeoUNet, objective
+from .masked_model import HybridUNet
+from .baselines import PatchBaseline, kriging
+from .calibration import fit_scale, empirical_multiplier, diagnostics
+from threadpoolctl import threadpool_limits
 
 def sample(z, keep, pattern, seed, device):
     observed = mask_surface(z,keep,pattern,seed)
@@ -47,8 +51,13 @@ def run(args):
     device=torch.device(args.device)
     sites=load_sites(args.manifest,Path(args.autzen))
     splits={k:tile_sites(v,args.tile) for k,v in sites.items()}
-    model=GeoUNet(width=args.width,residual=not args.direct,uncertainty=not args.no_uncertainty).to(device)
+    network=HybridUNet if args.architecture=='hybrid' else GeoUNet
+    model=network(width=args.width,residual=not args.direct,uncertainty=not args.no_uncertainty).to(device)
     optimizer=torch.optim.AdamW(model.parameters(),lr=1e-3)
+    patch=PatchBaseline(args.seed) if args.patch_baseline else None
+    patch_rng=np.random.default_rng(args.seed+1)
+    patch_best=float('inf')
+    patch_weights=None
     best=float("inf")
     history=[]
     args.output.mkdir(parents=True,exist_ok=True)
@@ -59,7 +68,9 @@ def run(args):
             _,z=splits["train"][i]
             keep=float(rng.choice(args.keeps))
             pattern=str(rng.choice(args.patterns))
-            x,y,v,o,*_=sample(z,keep,pattern,int(rng.integers(2**31)),device)
+            x,y,v,o,_,_,observed=sample(z,keep,pattern,int(rng.integers(2**31)),device)
+            if patch is not None:
+                patch.update(z,observed,patch_rng)
             optimizer.zero_grad()
             mu,s=model(x)
             loss=objective(mu,s,y,v,o,args.geometry,not args.no_uncertainty)
@@ -69,19 +80,50 @@ def run(args):
             losses.append(loss.item())
         model.eval()
         errors=[]
+        patch_errors=[]
         for i,(_,z) in enumerate(splits["val"]):
             for j,pattern in enumerate(args.patterns):
                 p,_,o=predict(model,z,0.4,pattern,100000+i*100+j,device)
                 m=metrics(z,p,o)
                 errors.append((m["mae_m"],m["n"]))
+                if patch is not None:
+                    pm=metrics(z,patch.predict(z,o),o)
+                    patch_errors.append((pm["mae_m"],pm["n"]))
         val=sum(a*n for a,n in errors)/sum(n for _,n in errors)
         history.append(dict(epoch=epoch+1,loss=float(np.mean(losses)),validation_mae=val))
+        if patch_errors:
+            pv=sum(a*n for a,n in patch_errors)/sum(n for _,n in patch_errors)
+            history[-1]['patch_validation_mae']=pv
+            if pv<patch_best:
+                patch_best=pv
+                patch_weights=patch.snapshot()
         if val<best:
             best=val
             torch.save(model.state_dict(),args.output/"best.pt")
         print(history[-1],flush=True)
     model.load_state_dict(torch.load(args.output/"best.pt",map_location=device,weights_only=True))
     model.eval()
+    if patch is not None:
+        patch.restore(patch_weights)
+        np.savez(args.output/"patch_best.npz",*patch_weights)
+    # Fit calibration only on a second deterministic set of validation masks.
+    calibration=None
+    if not args.no_uncertainty:
+        ev,sv=[],[]
+        for i,(_,z) in enumerate(splits["val"]):
+            for j,pattern in enumerate(args.patterns):
+                for k,keep in enumerate(args.keeps):
+                    p,s,o=predict(model,z,keep,pattern,400000+i*10000+j*100+k,device)
+                    h=np.isfinite(z)&~o
+                    ev.extend((p-z)[h]); sv.extend(s[h])
+        scale=fit_scale(ev,sv)
+        multiplier=empirical_multiplier(ev,np.asarray(sv)*scale)
+        calibration=dict(scale=scale,multiplier=multiplier,n=len(ev))
+    methods=["nearest","idw","rbf","geounet"]
+    if args.kriging:
+        methods.append("kriging")
+    if patch is not None:
+        methods.append("patch_cnn")
     rows=[]
     for i,(name,z) in enumerate(splits["test"]):
         for j,pattern in enumerate(args.patterns):
@@ -89,13 +131,28 @@ def run(args):
                 for repeat in range(args.repeats):
                     seed=200000+i*10000+j*1000+k*100+repeat
                     p,s,o=predict(model,z,keep,pattern,seed,device)
-                    for method in ("nearest","idw","rbf","geounet"):
-                        estimate=p if method=="geounet" else classical(z,o,method)
+                    for method in methods:
+                        if method=="geounet":
+                            estimate=p
+                        elif method=="kriging":
+                            estimate=kriging(z,o)
+                        elif method=="patch_cnn":
+                            estimate=patch.predict(z,o)
+                        else:
+                            estimate=classical(z,o,method)
                         m=metrics(z,estimate,o,s if method=="geounet" and not args.no_uncertainty else None)
+                        if method=="geounet" and calibration is not None:
+                            h=np.isfinite(z)&~o
+                            d=diagnostics((p-z)[h],s[h]*calibration["scale"],calibration["multiplier"])
+                            m.update({"calibrated_"+k:v for k,v in d.items()})
                         rows.append(dict(tile=name,pattern=pattern,keep=keep,repeat=repeat,method=method,**m))
+                    if repeat==0 and i==0:
+                        np.savez_compressed(args.output/f"example_{pattern}_{k}.npz",
+                                            truth=z,observed=o,prediction=p,sigma=s if not args.no_uncertainty else np.full_like(s,np.nan),
+                                            idw=classical(z,o,"idw"))
     config={k:str(v) if isinstance(v,Path) else v for k,v in vars(args).items()}
     report=dict(config=config,split_tiles={k:[name for name,_ in v] for k,v in splits.items()},
-                history=history,best_validation_mae=best,results=rows)
+                history=history,best_validation_mae=best,calibration=calibration,results=rows)
     (args.output/"report.json").write_text(json.dumps(report,indent=2))
     print("Wrote",args.output/"report.json")
 
@@ -114,12 +171,16 @@ def main():
     p.add_argument("--patterns",nargs="+",choices=PATTERNS,default=list(PATTERNS))
     p.add_argument("--repeats",type=int,default=3)
     p.add_argument("--geometry",type=float,default=0.2)
+    p.add_argument("--architecture",choices=["dense","hybrid"],default="hybrid")
+    p.add_argument("--patch-baseline",action="store_true")
+    p.add_argument("--kriging",action="store_true")
     p.add_argument("--direct",action="store_true")
     p.add_argument("--no-uncertainty",action="store_true")
     args=p.parse_args()
     if args.epochs<1 or args.repeats<1 or args.tile<8 or args.width<4 or args.width%4 or not all(0<k<1 for k in args.keeps):
         p.error("invalid run dimensions or keep fractions")
-    run(args)
+    with threadpool_limits(limits=args.threads):
+        run(args)
 
 if __name__=="__main__":
     main()
