@@ -43,9 +43,9 @@ python -m geocomplete.run --manifest data/sites.json --epochs 30 --output runs/m
 ## Experimental design
 
 - Four synthetic missingness mechanisms: independent random cells, contiguous holes, stripes and spatially correlated clusters. These are proxies, not physically simulated sensor occlusions.
-- Matched observations for nearest-neighbour, IDW, local linear RBF and GeoUNet.
-- Residual U-Net with observation mask and distance-to-observation features, exact preservation of measurements and masked gradient loss.
-- Optional heteroscedastic Gaussian uncertainty head; report empirical 90% interval coverage and NLL. These intervals are not calibrated by construction.
+- Matched observations for nearest-neighbour, IDW, local linear RBF, GeoUNet, optional ordinary kriging and original NumPy patch CNN.
+- Hybrid residual U-Net with a sparse partial-convolution stream and a dense IDW/distance stream, exact preservation of measured cells and masked gradient loss. Dense-only encoder is an ablation.
+- Optional heteroscedastic Gaussian uncertainty head; raw and validation-calibrated coverage and NLL. Spatial dependence and geographic shifts preclude a distribution-free coverage guarantee.
 - Per-tile MAE, RMSE, slope error and uncertainty diagnostics; repeated masks within one tile are not independent sites.
 - Fixed validation masks, checkpoint selection by validation MAE, held-out test masks. No test-based hyperparameter selection.
 
@@ -55,4 +55,45 @@ Repeat with identical seeds and manifests using --geometry 0, --direct, or --no-
 
 ## Remaining research tasks
 
-Acquire multiple real geographic sites; add the original CNN and kriging under the matched protocol; add partial convolutions, uncertainty calibration on validation sites, site-level bootstrap, figures and interactive 3D surface view. Compare against published methods before claiming novelty. No empirical V2 performance is reported until experiments execute.
+Acquire and verify multiple independent real surveys, fit/evaluate the models, inspect the automated test results, and compare against published methods before claiming novelty. No empirical V2 performance is reported until experiments execute.
+
+## Expanded workflow
+
+Use synthetic terrains only for software checks. They do not establish effectiveness on real LiDAR.
+
+```bash
+python -m geocomplete.synthetic --size 32 --output data/synthetic
+python -m geocomplete.run --manifest data/synthetic/manifest.json --epochs 1 --tile 32 --width 8 --patterns random holes --keeps 0.4 --repeats 1 --kriging --patch-baseline --output runs/smoke
+python -m geocomplete.analyze runs/smoke/report.json --output runs/smoke/analysis
+python -m geocomplete.view runs/smoke/example_holes_0.npz --output runs/smoke/diagnostics.png --html runs/smoke/3d.html
+```
+
+GitHub Actions runs unit tests and the synthetic pipeline. The workflow artifact is explicitly labeled as smoke-test output, not scientific evidence.
+
+### Real data acquisition
+
+Supply a catalog with a verified HTTPS URL, SHA-256, license and projected CRS for each survey, as well as site, region, split, filename, xy_to_m, z_to_m, and optional bounds_m. Verify vertical datum/units independently; the loader checks projected horizontal CRS and units, not the vertical datum. Avoid overlapping geographic regions and keep independent test regions entirely untouched until evaluation.
+
+```bash
+python -m geocomplete.acquire data/catalog.json --output data/sites
+python -m geocomplete.run --manifest data/sites/manifest.json --kriging --patch-baseline --epochs 30 --output runs/multisite
+python -m geocomplete.analyze runs/multisite/report.json --output runs/multisite/analysis
+```
+
+Acquisition records source and raster checksums; no public surveys beyond the original Autzen fixture have been downloaded or verified. The catalog is deliberately user-supplied.
+
+### Controlled experiments
+
+```bash
+python -m geocomplete.ablate --manifest data/sites/manifest.json --epochs 30 --seeds 17 31 43 --output runs/ablations
+```
+
+Each variant has its own output directory and evaluation mask sequence independent of training seed. Treat the repeated runs as repeated training, not new independent geographic sites. The region-level bootstrap is exploratory and withheld below three regions. The default experiment selects a checkpoint on all configured validation mask patterns and observation fractions. For a stronger study, reserve independent validation regions for calibration, preregister hyperparameters, and include more geographic replicates.
+
+### Inference on an incomplete surface
+
+```bash
+python -m geocomplete.infer data/sparse.npy runs/multisite --output runs/completed.npz
+```
+
+Inference expects a 2 m raster with NaN for missing observations. Overlapping tiles are blended; measured cells are copied exactly and unsupported tiles remain NaN. Raw uncertainty is not calibrated for this inference regime.
