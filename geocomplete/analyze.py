@@ -9,8 +9,8 @@ import numpy as np
 def load_report(path):
     report=json.loads(Path(path).read_text())
     config=report["config"]
-    mapping={}
-    if config.get("manifest"):
+    mapping=report.get('site_regions',{})
+    if not mapping and config.get("manifest"):
         manifest=json.loads(Path(config["manifest"]).read_text())
         mapping={x["site"]:x.get("region",x["site"]) for x in manifest}
     return report,mapping
