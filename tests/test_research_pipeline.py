@@ -1,0 +1,83 @@
+import unittest
+import tempfile
+from pathlib import Path
+import numpy as np
+import torch
+from geocomplete.baselines import kriging,PatchBaseline
+from geocomplete.data import mask_surface,features,load_sites
+from geocomplete.masked_model import PartialConv,HybridUNet
+from geocomplete.calibration import fit_scale,empirical_multiplier,diagnostics
+from geocomplete.synthetic import generate
+from geocomplete.analyze import aggregate,paired_bootstrap
+from geocomplete.acquire import validate_catalog
+from geocomplete.model import objective
+
+class ResearchPipelineTests(unittest.TestCase):
+    def setUp(self):
+        torch.set_num_threads(1)
+        self.z=np.arange(256,dtype=np.float32).reshape(16,16)/10
+        self.o=mask_surface(self.z,.4,"holes",17)
+
+    def test_partial_conv_ignores_hidden(self):
+        p=PartialConv(1,8)
+        x=torch.randn(1,1,16,16)
+        m=torch.tensor(self.o)[None,None]
+        y,v=p(x,m)
+        y2,v2=p(torch.where(m,x,x+1000),m)
+        torch.testing.assert_close(y,y2)
+        torch.testing.assert_close(v,v2)
+        empty,_=p(x,torch.zeros_like(m))
+        self.assertEqual(torch.count_nonzero(empty),0)
+
+    def test_hybrid_backward(self):
+        x,y,v,*_=features(self.z,self.o)
+        x=torch.tensor(x)[None]
+        model=HybridUNet(width=8)
+        mu,s=model(x)
+        torch.testing.assert_close(mu,x[:,:1])
+        loss=objective(mu,s,torch.tensor(y)[None,None],torch.tensor(v)[None,None],x[:,1:2].bool())
+        loss.backward()
+        self.assertTrue(torch.isfinite(loss))
+
+    def test_kriging_constant_surface(self):
+        z=np.full_like(self.z,17)
+        p=kriging(z,self.o)
+        np.testing.assert_allclose(p,z,atol=1e-8)
+
+    def test_patch_baseline(self):
+        patch=PatchBaseline(17)
+        patch.update(self.z,self.o,np.random.default_rng(42))
+        p=patch.predict(self.z,self.o)
+        self.assertTrue(np.isfinite(p).all())
+        np.testing.assert_array_equal(p[self.o],self.z[self.o])
+
+    def test_calibration(self):
+        e=np.array([-2.,2.,-2.,2.])
+        sigma=np.ones_like(e)
+        self.assertEqual(fit_scale(e,sigma),2.)
+        m=empirical_multiplier(e,sigma*2)
+        self.assertEqual(m,1.)
+        self.assertEqual(diagnostics(e,sigma*2,m)["coverage"],1.)
+
+    def test_synthetic_splits(self):
+        with tempfile.TemporaryDirectory() as d:
+            sites=load_sites(generate(Path(d),size=16))
+            self.assertEqual([len(sites[k]) for k in ("train","val","test")],[3,3,3])
+
+    def test_region_bootstrap(self):
+        rows=[]
+        for i in range(3):
+            for method,mae in (("idw",2),("geounet",1)):
+                rows.append(dict(tile=f"site{i}:0:0",method=method,pattern="holes",keep=.4,n=20,mae_m=mae,rmse_m=mae))
+        result=paired_bootstrap(aggregate(rows,{}))
+        self.assertEqual(result[0]["mean_improvement_m"],1)
+        self.assertEqual(result[0]["bootstrap_95"],[1,1])
+        one=paired_bootstrap(aggregate(rows[:2],{}))
+        self.assertIsNone(one[0]["bootstrap_95"])
+
+    def test_catalog_rejects_empty(self):
+        with self.assertRaises(ValueError):
+            validate_catalog([])
+
+if __name__=="__main__":
+    unittest.main()
