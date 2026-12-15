@@ -22,7 +22,9 @@ def sample(z, keep, pattern, seed, device):
 def predict(model,z,keep,pattern,seed,device):
     x,y,v,o,center,base,observed=sample(z,keep,pattern,seed,device)
     mu,s=model(x)
-    return mu[0,0].cpu().numpy()*10+center, s[0,0].exp().cpu().numpy()*10,observed
+    p=mu[0,0].cpu().numpy()*10+center
+    p[observed]=z[observed]
+    return p, s[0,0].exp().cpu().numpy()*10,observed
 
 def metrics(z,p,observed,sigma=None):
     hidden=np.isfinite(z)&~observed
@@ -83,12 +85,13 @@ def run(args):
         patch_errors=[]
         for i,(_,z) in enumerate(splits["val"]):
             for j,pattern in enumerate(args.patterns):
-                p,_,o=predict(model,z,0.4,pattern,100000+i*100+j,device)
-                m=metrics(z,p,o)
-                errors.append((m["mae_m"],m["n"]))
-                if patch is not None:
-                    pm=metrics(z,patch.predict(z,o),o)
-                    patch_errors.append((pm["mae_m"],pm["n"]))
+                for k,keep in enumerate(args.keeps):
+                    p,_,o=predict(model,z,keep,pattern,100000+i*10000+j*100+k,device)
+                    m=metrics(z,p,o)
+                    errors.append((m["mae_m"],m["n"]))
+                    if patch is not None:
+                        pm=metrics(z,patch.predict(z,o),o)
+                        patch_errors.append((pm["mae_m"],pm["n"]))
         val=sum(a*n for a,n in errors)/sum(n for _,n in errors)
         history.append(dict(epoch=epoch+1,loss=float(np.mean(losses)),validation_mae=val))
         if patch_errors:
@@ -151,7 +154,10 @@ def run(args):
                                             truth=z,observed=o,prediction=p,sigma=s if not args.no_uncertainty else np.full_like(s,np.nan),
                                             idw=classical(z,o,"idw"))
     config={k:str(v) if isinstance(v,Path) else v for k,v in vars(args).items()}
-    report=dict(config=config,split_tiles={k:[name for name,_ in v] for k,v in splits.items()},
+    manifest=json.loads(Path(args.manifest).read_text()) if args.manifest else []
+    report=dict(config=config,site_regions={r["site"]:r.get("region",r["site"]) for r in manifest},
+                data_kind="synthetic" if manifest and all(r.get("synthetic") for r in manifest) else ("manifest" if manifest else "autzen-single-site"),
+                split_tiles={k:[name for name,_ in v] for k,v in splits.items()},
                 history=history,best_validation_mae=best,calibration=calibration,results=rows)
     (args.output/"report.json").write_text(json.dumps(report,indent=2))
     print("Wrote",args.output/"report.json")
@@ -177,7 +183,7 @@ def main():
     p.add_argument("--direct",action="store_true")
     p.add_argument("--no-uncertainty",action="store_true")
     args=p.parse_args()
-    if args.epochs<1 or args.repeats<1 or args.tile<8 or args.width<4 or args.width%4 or not all(0<k<1 for k in args.keeps):
+    if args.epochs<1 or not 1<=args.repeats<=100 or args.threads<1 or args.geometry<0 or args.tile<8 or args.width<4 or args.width%4 or not all(0<k<1 for k in args.keeps):
         p.error("invalid run dimensions or keep fractions")
     with threadpool_limits(limits=args.threads):
         run(args)
