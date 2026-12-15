@@ -5,3 +5,4 @@ matplotlib>=3.8,<4
 laspy[lazrs]>=2.5,<3
 pyproj>=3.6,<4
 threadpoolctl>=3.2,<4
+plotly>=5.20,<7
