@@ -27,6 +27,7 @@ jobs:
       # single-site engineering smoke test, not a geographic generalization study.
       - run: python -m geocomplete.run --autzen data/autzen_trim.las --epochs 2 --tile 64 --width 8 --patterns random holes --keeps 0.1 0.4 --repeats 1 --output runs/autzen-real-smoke
       - run: python -m geocomplete.view runs/autzen-real-smoke/example_random_0.npz --output runs/autzen-real-smoke/diagnostics.png --html runs/autzen-real-smoke/3d.html
+      # Re-run this acquisition check when the source-discovery logic changes.
       - name: Discover and crop public COPC LiDAR surveys
         run: python -m geocomplete.collect_open_lidar --output data/open-lidar --crop-m 512 --resolution-m 1
       - name: Multi-region benchmark
