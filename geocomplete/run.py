@@ -11,20 +11,33 @@ from .baselines import PatchBaseline, kriging
 from .calibration import fit_scale, empirical_multiplier, diagnostics
 from threadpoolctl import threadpool_limits
 
-def sample(z, keep, pattern, seed, device):
+def sample(z, keep, pattern, seed, device, use_distance=True):
     observed = mask_surface(z,keep,pattern,seed)
     x,y,v,center,base = features(z,observed)
+    if not use_distance:
+        x[2] = 0.0
     def tensor(a):
         return torch.as_tensor(a,device=device)[None,None]
     return torch.as_tensor(x,device=device)[None],tensor(y),tensor(v),tensor(observed),center,base,observed
 
 @torch.no_grad()
-def predict(model,z,keep,pattern,seed,device):
-    x,y,v,o,center,base,observed=sample(z,keep,pattern,seed,device)
+def predict(model,z,keep,pattern,seed,device,use_distance=True):
+    x,y,v,o,center,base,observed=sample(z,keep,pattern,seed,device,use_distance)
     mu,s=model(x)
     p=mu[0,0].cpu().numpy()*10+center
     p[observed]=z[observed]
     return p, s[0,0].exp().cpu().numpy()*10,observed
+
+def augment(x,y,v,o,rng):
+    """Apply a shared random dihedral transform to a training tile."""
+    k=int(rng.integers(4))
+    if k:
+        x,y,v,o=[torch.rot90(t,k,(-2,-1)) for t in (x,y,v,o)]
+    if rng.random()<0.5:
+        x,y,v,o=[torch.flip(t,(-1,)) for t in (x,y,v,o)]
+    if rng.random()<0.5:
+        x,y,v,o=[torch.flip(t,(-2,)) for t in (x,y,v,o)]
+    return x,y,v,o
 
 def metrics(z,p,observed,sigma=None):
     hidden=np.isfinite(z)&~observed
@@ -61,7 +74,7 @@ def run(args):
     splits={k:tile_sites(v,args.tile) for k,v in sites.items()}
     network=HybridUNet if args.architecture=='hybrid' else GeoUNet
     model=network(width=args.width,residual=not args.direct,uncertainty=not args.no_uncertainty).to(device)
-    optimizer=torch.optim.AdamW(model.parameters(),lr=1e-3)
+    optimizer=torch.optim.AdamW(model.parameters(),lr=args.learning_rate)
     patch=PatchBaseline(args.seed) if args.patch_baseline else None
     patch_rng=np.random.default_rng(args.seed+1)
     patch_best=float('inf')
@@ -74,25 +87,29 @@ def run(args):
         losses=[]
         for i in rng.permutation(len(splits["train"])):
             _,z=splits["train"][i]
-            keep=float(rng.choice(args.keeps))
-            pattern=str(rng.choice(args.patterns))
-            x,y,v,o,_,_,observed=sample(z,keep,pattern,int(rng.integers(2**31)),device)
-            if patch is not None:
-                patch.update(z,observed,patch_rng)
-            optimizer.zero_grad()
-            mu,s=model(x)
-            loss=objective(mu,s,y,v,o,args.geometry,not args.no_uncertainty)
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(),5)
-            optimizer.step()
-            losses.append(loss.item())
+            for _ in range(args.masks_per_tile):
+                keep=float(rng.choice(args.keeps))
+                pattern=str(rng.choice(args.patterns))
+                x,y,v,o,_,_,observed=sample(z,keep,pattern,int(rng.integers(2**31)),device,
+                                             not args.no_distance)
+                if patch is not None:
+                    patch.update(z,observed,patch_rng)
+                if args.augment:
+                    x,y,v,o=augment(x,y,v,o,rng)
+                optimizer.zero_grad()
+                mu,s=model(x)
+                loss=objective(mu,s,y,v,o,args.geometry,not args.no_uncertainty)
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(model.parameters(),5)
+                optimizer.step()
+                losses.append(loss.item())
         model.eval()
         errors=[]
         patch_errors=[]
         for i,(_,z) in enumerate(splits["val"]):
             for j,pattern in enumerate(args.patterns):
                 for k,keep in enumerate(args.keeps):
-                    p,_,o=predict(model,z,keep,pattern,100000+i*10000+j*100+k,device)
+                    p,_,o=predict(model,z,keep,pattern,100000+i*10000+j*100+k,device,not args.no_distance)
                     m=metrics(z,p,o)
                     errors.append((m["mae_m"],m["n"]))
                     if patch is not None:
@@ -122,7 +139,7 @@ def run(args):
         for i,(_,z) in enumerate(splits["val"]):
             for j,pattern in enumerate(args.patterns):
                 for k,keep in enumerate(args.keeps):
-                    p,s,o=predict(model,z,keep,pattern,400000+i*10000+j*100+k,device)
+                    p,s,o=predict(model,z,keep,pattern,400000+i*10000+j*100+k,device,not args.no_distance)
                     h=np.isfinite(z)&~o
                     ev.extend((p-z)[h]); sv.extend(s[h])
         scale=fit_scale(ev,sv)
@@ -139,7 +156,7 @@ def run(args):
             for k,keep in enumerate(args.keeps):
                 for repeat in range(args.repeats):
                     seed=200000+i*10000+j*1000+k*100+repeat
-                    p,s,o=predict(model,z,keep,pattern,seed,device)
+                    p,s,o=predict(model,z,keep,pattern,seed,device,not args.no_distance)
                     for method in methods:
                         if method=="geounet":
                             estimate=p
@@ -155,10 +172,14 @@ def run(args):
                             d=diagnostics((p-z)[h],s[h]*calibration["scale"],calibration["multiplier"])
                             m.update({"calibrated_"+k:v for k,v in d.items()})
                         rows.append(dict(tile=name,pattern=pattern,keep=keep,repeat=repeat,method=method,**m))
-                    if repeat==0 and i==0:
-                        np.savez_compressed(args.output/f"example_{pattern}_{k}.npz",
-                                            truth=z,observed=o,prediction=p,sigma=s if not args.no_uncertainty else np.full_like(s,np.nan),
-                                            idw=classical(z,o,"idw"))
+                    if repeat==0 and name.endswith(":0:0"):
+                        site=name.split(":")[0]
+                        payload=dict(truth=z,observed=o,prediction=p,
+                                     sigma=s if not args.no_uncertainty else np.full_like(s,np.nan),
+                                     idw=classical(z,o,"idw"),rbf=classical(z,o,"rbf"))
+                        if args.kriging:
+                            payload["kriging"]=kriging(z,o)
+                        np.savez_compressed(args.output/f"example_{site}_{pattern}_{k}.npz",**payload)
     config={k:str(v) if isinstance(v,Path) else v for k,v in vars(args).items()}
     manifest=json.loads(Path(args.manifest).read_text()) if args.manifest else []
     report=dict(config=config,data_provenance=manifest,site_regions={r["site"]:r.get("region",r["site"]) for r in manifest},
@@ -177,6 +198,10 @@ def main():
     p.add_argument("--tile",type=int,default=64)
     p.add_argument("--width",type=int,default=16)
     p.add_argument("--threads",type=int,default=2)
+    p.add_argument("--learning-rate",type=float,default=1e-3)
+    p.add_argument("--masks-per-tile",type=int,default=1)
+    p.add_argument("--augment",action="store_true")
+    p.add_argument("--no-distance",action="store_true")
     p.add_argument("--device",default="cpu")
     p.add_argument("--seed",type=int,default=17)
     p.add_argument("--keeps",type=float,nargs="+",default=[0.1,0.4,0.7])
@@ -189,7 +214,7 @@ def main():
     p.add_argument("--direct",action="store_true")
     p.add_argument("--no-uncertainty",action="store_true")
     args=p.parse_args()
-    if args.epochs<1 or not 1<=args.repeats<=100 or args.threads<1 or args.geometry<0 or args.tile<8 or args.width<4 or args.width%4 or not all(0<k<1 for k in args.keeps):
+    if args.epochs<1 or not 1<=args.repeats<=100 or args.threads<1 or args.geometry<0 or args.tile<8 or args.width<4 or args.width%4 or args.learning_rate<=0 or args.masks_per_tile<1 or not all(0<k<1 for k in args.keeps):
         p.error("invalid run dimensions or keep fractions")
     with threadpool_limits(limits=args.threads):
         run(args)
