@@ -102,7 +102,7 @@ Inference expects a 2 m raster with NaN for missing observations. Overlapping ti
 
 The optional multi-region workflow discovers COPC files in the public Flai Open LiDAR Data S3 bucket and reads bounded crops through HTTP range queries. The curated catalogue uses independent survey regions across Belgium, Denmark, the Netherlands, France, Luxembourg, Spain and the United Kingdom. It records source object URL, ETag, last-modified time, provider attribution, licence reference, EPSG code, crop bounds and raster checksum. An S3 ETag is a source-version hint, not a cryptographic checksum; the generated raster SHA-256 is recorded separately.
 
-The collection script requests a 400 m square at 1 m COPC resolution and creates a 2 m highest-return DSM. All heights are treated as metres based on the source product conventions; verify the vertical datum and units before interpreting absolute elevations. This is a DSM completion benchmark, not a ground-only DTM benchmark or full 3D point-cloud completion task.
+The collection script requests a 400 m square at 1 m COPC resolution and creates a 2 m highest-return DSM. Some source COPC files omit embedded CRS metadata; in those cases the collector assigns the EPSG code published in the curated dataset catalogue, records that the CRS was not embedded, and rejects any conflicting embedded CRS. All heights are treated as metres based on the source product conventions; verify the vertical datum and units before interpreting absolute elevations. This is a DSM completion benchmark, not a ground-only DTM benchmark or full 3D point-cloud completion task.
 
 ```bash
 python -m geocomplete.collect_open_lidar --output data/open-lidar --crop-m 400 --resolution-m 1
