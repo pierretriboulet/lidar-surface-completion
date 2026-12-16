@@ -108,8 +108,8 @@ class ResearchPipelineTests(unittest.TestCase):
 
     def test_fixed_origin_rasterizer(self):
         xyz=np.array([[1.,1.,3.],[1.2,1.3,5.],[3.,1.,4.],[7.,7.,9.]])
-        grid=rasterize_window(xyz,(0.,0.),crop_m=8,cell_m=2)
-        self.assertEqual(grid.shape,(4,4))
+        grid=rasterize_window(xyz,(0.,0.),crop_m=16,cell_m=2)
+        self.assertEqual(grid.shape,(8,8))
         self.assertEqual(grid[0,0],5.)
         self.assertEqual(grid[0,1],4.)
         self.assertEqual(grid[3,3],9.)
