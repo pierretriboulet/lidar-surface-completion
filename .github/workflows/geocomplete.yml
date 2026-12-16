@@ -49,7 +49,7 @@ jobs:
           --output runs/open-lidar-ablations
           --seeds 17 31 43
           --variants hybrid dense no_gradient no_distance no_uncertainty
-          --epochs 20 --tile 128 --width 16 --learning-rate 0.0003 --masks-per-tile 4 --augment
+          --epochs 20 --tile 128 --width 16 --learning-rate 0.0003 --masks-per-tile 2 --augment
           --patterns random holes --keeps 0.1 0.4 --repeats 1
       - uses: actions/upload-artifact@v4
         with:
