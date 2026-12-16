@@ -207,17 +207,49 @@ def main():
     parser.add_argument("--crop-m", type=int, default=400)
     parser.add_argument("--resolution-m", type=float, default=1.0)
     parser.add_argument("--max-candidates", type=int, default=30)
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--allow-missing", action="store_true", help="Record failures; accept partial catalog with all three splits")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    manifest = []
+    from .training_state import atomic_json
+    progress=args.output/"collection-progress.json"
+    config=dict(crop_m=args.crop_m,resolution_m=args.resolution_m,max_candidates=args.max_candidates)
+    if args.resume and progress.exists():
+        state=json.loads(progress.read_text())
+        if state["config"]!=config:
+            raise ValueError("Collection configuration changed; choose another folder")
+        manifest=state["records"]
+        for row in manifest:
+            if hashlib.sha256((args.output/row["path"]).read_bytes()).hexdigest()!=row["raster_sha256"]:
+                raise ValueError("Stored raster checksum mismatch: "+row["site"])
+    else:
+        if progress.exists() or (args.output/"manifest.json").exists():
+            raise FileExistsError("Use --resume or a new output directory")
+        manifest=[]
+    completed={row["site"] for row in manifest}
+    failures={}
     for spec in DATASETS:
+        if spec["site"] in completed:
+            continue
         print("Collecting", spec["site"], spec["split"], flush=True)
-        record = collect_one(spec, args.output, args.crop_m, args.resolution_m,
-                             args.max_candidates)
+        try:
+            record = collect_one(spec, args.output, args.crop_m, args.resolution_m,
+                                 args.max_candidates)
+        except Exception as exc:
+            failures[spec["site"]]=str(exc)
+            atomic_json(failures,args.output/"collection-failures.json")
+            if not args.allow_missing:
+                raise
+            print("Collection failed:",spec["site"],str(exc),flush=True)
+            continue
         manifest.append(record)
+        atomic_json(dict(config=config,records=manifest),progress)
         print(spec["site"], "coverage", round(record["source"]["coverage"], 3),
               "points", record["source"]["queried_points"], flush=True)
-    (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    atomic_json(failures,args.output/"collection-failures.json")
+    if {r["split"] for r in manifest}!={"train","val","test"}:
+        raise RuntimeError("Collection does not contain all splits")
+    atomic_json(manifest,args.output/"manifest.json")
     print("Wrote", args.output / "manifest.json")
 
 

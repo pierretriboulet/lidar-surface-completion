@@ -20,7 +20,7 @@ def taper(h,w):
     return y[:,None]*x[None,:]
 
 @torch.no_grad()
-def complete(model,sparse,tile=64,overlap=16,device="cpu",uncertainty=True):
+def complete(model,sparse,tile=64,overlap=16,device="cpu",uncertainty=True,base_method="idw",use_distance=True):
     """Blend local tile means; combine second moments, not raw variances.
 
     Cells in tiles with no observations remain unsupported unless another
@@ -41,7 +41,9 @@ def complete(model,sparse,tile=64,overlap=16,device="cpu",uncertainty=True):
             o=np.isfinite(z)
             if not o.any():
                 continue
-            inp,_,_,center,_=features(z,o)
+            inp,_,_,center,_=features(z,o,base_method)
+            if not use_distance:
+                inp[2]=0.0
             t=torch.as_tensor(inp,device=device)[None]
             mu,log_sigma=model(t)
             p=mu[0,0].cpu().numpy()*10+center
@@ -77,7 +79,8 @@ def main():
     model=arch(width=c["width"],residual=not c["direct"],uncertainty=uncertainty).to(args.device)
     model.load_state_dict(torch.load(args.run/"best.pt",map_location=args.device,weights_only=True))
     sparse=np.load(args.sparse,allow_pickle=False)
-    mean,sigma,supported=complete(model,sparse,args.tile or c["tile"],args.overlap,args.device,uncertainty)
+    mean,sigma,supported=complete(model,sparse,args.tile or c["tile"],args.overlap,args.device,uncertainty,
+                                 c.get("base_method","idw"),not c.get("no_distance",False))
     args.output.parent.mkdir(parents=True,exist_ok=True)
     np.savez_compressed(args.output,observed=np.isfinite(sparse),sparse=sparse,prediction=mean,
                         sigma=sigma,supported=supported)

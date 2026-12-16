@@ -10,10 +10,11 @@ from .masked_model import HybridUNet
 from .baselines import PatchBaseline, kriging
 from .calibration import fit_scale, empirical_multiplier, diagnostics
 from threadpoolctl import threadpool_limits
+from .training_state import atomic_save, run_signature, capture_state, restore_state, atomic_json
 
-def sample(z, keep, pattern, seed, device, use_distance=True):
+def sample(z, keep, pattern, seed, device, use_distance=True, base_method='idw'):
     observed = mask_surface(z,keep,pattern,seed)
-    x,y,v,center,base = features(z,observed)
+    x,y,v,center,base = features(z,observed,base_method)
     if not use_distance:
         x[2] = 0.0
     def tensor(a):
@@ -21,8 +22,8 @@ def sample(z, keep, pattern, seed, device, use_distance=True):
     return torch.as_tensor(x,device=device)[None],tensor(y),tensor(v),tensor(observed),center,base,observed
 
 @torch.no_grad()
-def predict(model,z,keep,pattern,seed,device,use_distance=True):
-    x,y,v,o,center,base,observed=sample(z,keep,pattern,seed,device,use_distance)
+def predict(model,z,keep,pattern,seed,device,use_distance=True,base_method='idw'):
+    x,y,v,o,center,base,observed=sample(z,keep,pattern,seed,device,use_distance,base_method)
     mu,s=model(x)
     p=mu[0,0].cpu().numpy()*10+center
     p[observed]=z[observed]
@@ -82,7 +83,28 @@ def run(args):
     best=float("inf")
     history=[]
     args.output.mkdir(parents=True,exist_ok=True)
-    for epoch in range(args.epochs):
+    signature=run_signature(args)
+    start=0
+    state_path=args.output/"last.pt"
+    writer=None
+    if args.resume or args.evaluate_only:
+        if state_path.exists():
+            state=torch.load(state_path,map_location="cpu",weights_only=True)
+            if state["signature"]!=signature:
+                raise ValueError("Checkpoint does not match manifest/configuration/source data")
+            start,best,history,patch_best,patch_weights=restore_state(
+                state,model,optimizer,rng,patch,patch_rng,device)
+            atomic_save(state["best_model"],args.output/"best.pt")
+        elif args.evaluate_only:
+            raise FileNotFoundError(state_path)
+    elif state_path.exists():
+        raise FileExistsError("Output already contains a checkpoint; use --resume or a new directory")
+    if args.evaluate_only and start != args.epochs:
+        raise ValueError("Finish the declared training schedule before evaluating")
+    if args.tensorboard and not args.evaluate_only:
+        from torch.utils.tensorboard import SummaryWriter
+        writer=SummaryWriter(str(args.output/"tensorboard"),purge_step=start+1 if start else None)
+    for epoch in range(start,args.epochs):
         model.train()
         losses=[]
         for i in rng.permutation(len(splits["train"])):
@@ -91,7 +113,7 @@ def run(args):
                 keep=float(rng.choice(args.keeps))
                 pattern=str(rng.choice(args.patterns))
                 x,y,v,o,_,_,observed=sample(z,keep,pattern,int(rng.integers(2**31)),device,
-                                             not args.no_distance)
+                                             not args.no_distance,args.base_method)
                 if patch is not None:
                     patch.update(z,observed,patch_rng)
                 if args.augment:
@@ -109,7 +131,7 @@ def run(args):
         for i,(_,z) in enumerate(splits["val"]):
             for j,pattern in enumerate(args.patterns):
                 for k,keep in enumerate(args.keeps):
-                    p,_,o=predict(model,z,keep,pattern,100000+i*10000+j*100+k,device,not args.no_distance)
+                    p,_,o=predict(model,z,keep,pattern,100000+i*10000+j*100+k,device,not args.no_distance,args.base_method)
                     m=metrics(z,p,o)
                     errors.append((m["mae_m"],m["n"]))
                     if patch is not None:
@@ -125,8 +147,22 @@ def run(args):
                 patch_weights=patch.snapshot()
         if val<best:
             best=val
-            torch.save(model.state_dict(),args.output/"best.pt")
+            atomic_save(model.state_dict(),args.output/"best.pt")
+        best_model=torch.load(args.output/"best.pt",map_location="cpu",weights_only=True)
+        atomic_save(capture_state(signature,epoch+1,model,optimizer,rng,history,
+                                  best,best_model,patch,patch_rng,patch_best,patch_weights),
+                    state_path)
+        if writer:
+            writer.add_scalar("train/loss",history[-1]["loss"],epoch+1)
+            writer.add_scalar("val/mae_m",val,epoch+1)
+            writer.flush()
         print(history[-1],flush=True)
+    if writer:
+        writer.close()
+    if args.train_only:
+        atomic_json(dict(signature=signature,history=history,best_validation_mae=best),
+                    args.output/"training.json")
+        return
     model.load_state_dict(torch.load(args.output/"best.pt",map_location=device,weights_only=True))
     model.eval()
     if patch is not None:
@@ -139,7 +175,7 @@ def run(args):
         for i,(_,z) in enumerate(splits["val"]):
             for j,pattern in enumerate(args.patterns):
                 for k,keep in enumerate(args.keeps):
-                    p,s,o=predict(model,z,keep,pattern,400000+i*10000+j*100+k,device,not args.no_distance)
+                    p,s,o=predict(model,z,keep,pattern,400000+i*10000+j*100+k,device,not args.no_distance,args.base_method)
                     h=np.isfinite(z)&~o
                     ev.extend((p-z)[h]); sv.extend(s[h])
         scale=fit_scale(ev,sv)
@@ -151,12 +187,12 @@ def run(args):
     if patch is not None:
         methods.append("patch_cnn")
     rows=[]
-    for i,(name,z) in enumerate(splits["test"]):
+    for i,(name,z) in enumerate(splits[args.evaluation_split]):
         for j,pattern in enumerate(args.patterns):
             for k,keep in enumerate(args.keeps):
                 for repeat in range(args.repeats):
-                    seed=200000+i*10000+j*1000+k*100+repeat
-                    p,s,o=predict(model,z,keep,pattern,seed,device,not args.no_distance)
+                    seed=(200000 if args.evaluation_split=="test" else 600000)+i*10000+j*1000+k*100+repeat
+                    p,s,o=predict(model,z,keep,pattern,seed,device,not args.no_distance,args.base_method)
                     for method in methods:
                         if method=="geounet":
                             estimate=p
@@ -179,19 +215,26 @@ def run(args):
                                      idw=classical(z,o,"idw"),rbf=classical(z,o,"rbf"))
                         if args.kriging:
                             payload["kriging"]=kriging(z,o)
-                        np.savez_compressed(args.output/f"example_{site}_{pattern}_{k}.npz",**payload)
+                        np.savez_compressed(args.output/f"{'example' if args.evaluation_split=='test' else 'validation_example'}_{site}_{pattern}_{k}.npz",**payload)
     config={k:str(v) if isinstance(v,Path) else v for k,v in vars(args).items()}
     manifest=json.loads(Path(args.manifest).read_text()) if args.manifest else []
-    report=dict(config=config,data_provenance=manifest,site_regions={r["site"]:r.get("region",r["site"]) for r in manifest},
+    report=dict(evaluation_split=args.evaluation_split,signature=signature,config=config,data_provenance=manifest,site_regions={r["site"]:r.get("region",r["site"]) for r in manifest},
                 data_kind="synthetic" if manifest and all(r.get("synthetic") for r in manifest) else ("manifest" if manifest else "autzen-single-site"),
                 split_tiles={k:[name for name,_ in v] for k,v in splits.items()},
                 history=history,best_validation_mae=best,calibration=calibration,results=rows)
-    (args.output/"report.json").write_text(json.dumps(report,indent=2))
-    print("Wrote",args.output/"report.json")
+    report_path=args.output/("report.json" if args.evaluation_split=="test" else "validation_report.json")
+    atomic_json(report,report_path)
+    print("Wrote",report_path)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--manifest")
+    p.add_argument("--base-method",choices=["idw","rbf"],default="idw")
+    p.add_argument("--resume",action="store_true",help="Continue at the next completed epoch")
+    p.add_argument("--tensorboard",action="store_true")
+    p.add_argument("--train-only",action="store_true")
+    p.add_argument("--evaluate-only",action="store_true")
+    p.add_argument("--evaluation-split",choices=["val","test"],default="test")
     p.add_argument("--autzen",default="data/autzen_trim.las")
     p.add_argument("--output",type=Path,default=Path("runs/geocomplete"))
     p.add_argument("--epochs",type=int,default=10)
@@ -214,6 +257,8 @@ def main():
     p.add_argument("--direct",action="store_true")
     p.add_argument("--no-uncertainty",action="store_true")
     args=p.parse_args()
+    if args.train_only and args.evaluate_only:
+        p.error("--train-only and --evaluate-only are mutually exclusive")
     if args.epochs<1 or not 1<=args.repeats<=100 or args.threads<1 or args.geometry<0 or args.tile<8 or args.width<4 or args.width%4 or args.learning_rate<=0 or args.masks_per_tile<1 or not all(0<k<1 for k in args.keeps):
         p.error("invalid run dimensions or keep fractions")
     with threadpool_limits(limits=args.threads):

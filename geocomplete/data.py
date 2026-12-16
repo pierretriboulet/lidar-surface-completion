@@ -85,10 +85,18 @@ def load_sites(manifest=None, autzen=Path("data/autzen_trim.las")):
         raise ValueError("manifest must contain train, val and test")
     return out
 
-def features(z, observed):
+def features(z, observed, base_method='idw'):
     """All network features derive exclusively from visible observations."""
     sparse = np.where(observed,z,np.nan)
-    base = interpolate(sparse).astype(np.float32)
+    if base_method == "idw":
+        base = interpolate(sparse).astype(np.float32)
+    elif base_method == "rbf":
+        # Query every unobserved cell, including originally unmeasured cells.
+        # Neither the target elevations nor the original validity mask enter the interpolator.
+        support=np.where(observed,z,0.0)
+        base=classical(support,observed,"rbf").astype(np.float32)
+    else:
+        raise ValueError(f"unknown base method: {base_method}")
     center = float(np.median(z[observed]))
     yy, xx = np.indices(z.shape)
     dist = cKDTree(np.argwhere(observed)).query(np.stack((yy,xx),axis=-1))[0]
