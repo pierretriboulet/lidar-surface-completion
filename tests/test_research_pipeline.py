@@ -12,6 +12,7 @@ from geocomplete.analyze import aggregate,paired_bootstrap
 from geocomplete.acquire import validate_catalog
 from geocomplete.model import objective
 from geocomplete.infer import complete
+from geocomplete.collect_open_lidar import parse_s3_keys, rasterize_window, DATASETS
 
 class ResearchPipelineTests(unittest.TestCase):
     def setUp(self):
@@ -84,6 +85,23 @@ class ResearchPipelineTests(unittest.TestCase):
         self.assertEqual(result[0]["bootstrap_95"],[1,1])
         one=paired_bootstrap(aggregate(rows[:2],{}))
         self.assertIsNone(one[0]["bootstrap_95"])
+
+    def test_public_lidar_catalog_has_independent_splits(self):
+        self.assertEqual({x["split"] for x in DATASETS},{"train","val","test"})
+        self.assertEqual(len({x["site"] for x in DATASETS}),len(DATASETS))
+        self.assertTrue(all(x["license"] and x["license_url"] for x in DATASETS))
+
+    def test_s3_listing_parser(self):
+        xml=b'<ListBucketResult><Contents><Key>data/a.copc.laz</Key></Contents><Contents><Key>data/b.laz</Key></Contents></ListBucketResult>'
+        self.assertEqual(parse_s3_keys(xml),["data/a.copc.laz","data/b.laz"])
+
+    def test_fixed_origin_rasterizer(self):
+        xyz=np.array([[1.,1.,3.],[1.2,1.3,5.],[3.,1.,4.],[7.,7.,9.]])
+        grid=rasterize_window(xyz,(0.,0.),crop_m=8,cell_m=2)
+        self.assertEqual(grid.shape,(4,4))
+        self.assertEqual(grid[0,0],5.)
+        self.assertEqual(grid[0,1],4.)
+        self.assertEqual(grid[3,3],9.)
 
     def test_catalog_rejects_empty(self):
         with self.assertRaises(ValueError):
