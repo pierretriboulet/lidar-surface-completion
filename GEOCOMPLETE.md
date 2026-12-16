@@ -108,7 +108,7 @@ The collection script requests a 400 m square at 1 m COPC resolution and creates
 python -m geocomplete.collect_open_lidar --output data/open-lidar --crop-m 400 --resolution-m 1
 python -m geocomplete.run --manifest data/open-lidar/manifest.json --epochs 30 --tile 128 --width 16 --learning-rate 0.0003 --masks-per-tile 4 --augment --patterns random holes --keeps 0.1 0.4 0.7 --repeats 3 --patch-baseline --kriging --output runs/open-lidar-benchmark
 python -m geocomplete.analyze runs/open-lidar-benchmark/report.json --output runs/open-lidar-benchmark/analysis
-python -m geocomplete.ablate --manifest data/open-lidar/manifest.json --seeds 17 31 43 --variants hybrid dense no_gradient no_distance no_uncertainty --epochs 20 --tile 128 --width 16 --learning-rate 0.0003 --masks-per-tile 4 --augment --patterns random holes --keeps 0.1 0.4 --repeats 1 --output runs/open-lidar-ablations
+python -m geocomplete.ablate --manifest data/open-lidar/manifest.json --seeds 17 31 43 --variants hybrid dense no_gradient no_distance no_uncertainty --epochs 20 --tile 128 --width 16 --learning-rate 0.0003 --masks-per-tile 2 --augment --patterns random holes --keeps 0.1 0.4 --repeats 1 --output runs/open-lidar-ablations
 ```
 
 The automated workflow preserves the manifest and experiment reports as an artifact. Its multi-seed ablations are exploratory: 12 epochs and a small set of crops are not sufficient for a publication claim. The test regions are not used for checkpoint selection. Region-level bootstrap intervals remain descriptive when only a few independent test regions are available. Confirm licence terms and required attribution for each source before redistributing source-derived rasters.
