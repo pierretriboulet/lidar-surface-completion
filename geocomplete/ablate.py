@@ -8,8 +8,8 @@ import sys
 VARIANTS={
     "hybrid":[],
     "dense":["--architecture","dense"],
-    "no_geometry":["--geometry","0"],
-    "direct":["--direct"],
+    "no_gradient":["--geometry","0"],
+    "no_distance":["--no-distance"],
     "no_uncertainty":["--no-uncertainty"],
 }
 
@@ -26,6 +26,9 @@ def main():
     p.add_argument("--keeps",type=float,nargs="+",default=[0.1,0.4])
     p.add_argument("--repeats",type=int,default=2)
     p.add_argument("--device",default="cpu")
+    p.add_argument("--learning-rate",type=float,default=1e-3)
+    p.add_argument("--masks-per-tile",type=int,default=1)
+    p.add_argument("--augment",action="store_true")
     p.add_argument("--resume",action="store_true")
     args=p.parse_args()
     args.output.mkdir(parents=True,exist_ok=True)
@@ -36,8 +39,11 @@ def main():
             cmd=[sys.executable,"-m","geocomplete.run","--manifest",args.manifest,
                  "--output",str(dest),"--seed",str(seed),"--epochs",str(args.epochs),
                  "--tile",str(args.tile),"--width",str(args.width),"--repeats",str(args.repeats),
+                 "--learning-rate",str(args.learning_rate),"--masks-per-tile",str(args.masks_per_tile),
                  "--patterns",*args.patterns,"--keeps",*map(str,args.keeps),"--kriging",
                  "--device",args.device]+VARIANTS[variant]
+            if args.augment:
+                cmd.append("--augment")
             plan.append(dict(seed=seed,variant=variant,output=str(dest),command=cmd))
     plan_path=args.output/"plan.json"
     if args.resume and plan_path.exists() and json.loads(plan_path.read_text())!=plan:
