@@ -80,7 +80,7 @@ python -m geocomplete.run --manifest data/sites/manifest.json --kriging --patch-
 python -m geocomplete.analyze runs/multisite/report.json --output runs/multisite/analysis
 ```
 
-Acquisition records source and raster checksums; no public surveys beyond the original Autzen fixture have been downloaded or verified. The catalog is deliberately user-supplied.
+The generic acquisition path records source and raster checksums from a user-supplied catalog. The separate Open LiDAR Data collector below discovers public COPC tiles and records object ETags plus raster checksums; ETags are not cryptographic source checksums.
 
 ### Controlled experiments
 
