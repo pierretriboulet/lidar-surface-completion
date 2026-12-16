@@ -111,13 +111,17 @@ def collect_one(spec, output, crop_m=512, resolution_m=1.0, max_candidates=30,
             head.raise_for_status()
             with CopcReader.open(url, http_num_threads=4) as reader:
                 actual = reader.header.parse_crs()
-                if actual is None or not actual.equals(expected) or not actual.is_projected:
+                actual_epsg = actual.to_epsg() if actual is not None else None
+                if actual is None or actual_epsg != spec["epsg"] or not actual.is_projected:
+                    print("CRS mismatch:", actual_epsg, "expected", spec["epsg"], flush=True)
                     continue
                 if any(not np.isclose(a.unit_conversion_factor, 1.0) for a in actual.axis_info[:2]):
+                    print("Non-metric projected axes:", actual.axis_info, flush=True)
                     continue
                 mins = np.asarray(reader.header.mins[:2], dtype=float)
                 maxs = np.asarray(reader.header.maxs[:2], dtype=float)
                 if np.any(maxs - mins < crop_m):
+                    print("Tile too small:", (maxs - mins).tolist(), "crop", crop_m, flush=True)
                     continue
                 center = (mins + maxs) / 2
                 lower = center - crop_m / 2
@@ -125,11 +129,13 @@ def collect_one(spec, output, crop_m=512, resolution_m=1.0, max_candidates=30,
                 bounds = Bounds(mins=lower, maxs=upper)
                 points = reader.query(bounds=bounds, resolution=resolution_m)
                 if len(points) < min_points or len(points) > 5_000_000:
+                    print("Point count outside limits:", len(points), flush=True)
                     continue
                 xyz = np.column_stack((points.x, points.y, points.z)).astype(np.float64)
                 grid = rasterize_window(xyz, lower, crop_m=crop_m, cell_m=2)
                 coverage = float(np.isfinite(grid).mean())
                 if coverage < min_coverage:
+                    print("Crop too sparse:", coverage, "points", len(points), flush=True)
                     continue
                 path = output / (spec["site"] + ".npy")
                 np.save(path, grid)
