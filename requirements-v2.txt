@@ -6,3 +6,4 @@ laspy[lazrs]>=2.5,<3
 pyproj>=3.6,<4
 threadpoolctl>=3.2,<4
 plotly>=5.20,<7
+requests>=2.31,<3
