@@ -109,6 +109,7 @@ class ResearchPipelineTests(unittest.TestCase):
 
     def test_public_lidar_catalog_has_independent_splits(self):
         self.assertEqual({x["split"] for x in DATASETS},{"train","val","test"})
+        self.assertTrue({"de_geosn","ch_swiss_2023","ee_maa_2023","fi_nls_2023","ie_dublin_2015","si_clss_2024"}.issubset({x["site"] for x in DATASETS}))
         self.assertEqual(len({x["site"] for x in DATASETS}),len(DATASETS))
         self.assertTrue(all(x["license"] and x["license_url"] for x in DATASETS))
 
