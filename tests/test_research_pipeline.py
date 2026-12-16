@@ -11,6 +11,7 @@ from geocomplete.synthetic import generate
 from geocomplete.analyze import aggregate,paired_bootstrap
 from geocomplete.acquire import validate_catalog
 from geocomplete.model import objective
+from geocomplete.infer import complete
 
 class ResearchPipelineTests(unittest.TestCase):
     def setUp(self):
@@ -38,6 +39,15 @@ class ResearchPipelineTests(unittest.TestCase):
         loss=objective(mu,s,torch.tensor(y)[None,None],torch.tensor(v)[None,None],x[:,1:2].bool())
         loss.backward()
         self.assertTrue(torch.isfinite(loss))
+
+    def test_overlapping_inference_preserves_observations(self):
+        sparse=np.where(self.o,self.z,np.nan)
+        model=HybridUNet(width=8)
+        prediction,sigma,supported=complete(model,sparse,tile=12,overlap=4)
+        self.assertEqual(prediction.shape,self.z.shape)
+        self.assertTrue(supported.all())
+        np.testing.assert_array_equal(prediction[self.o],self.z[self.o])
+        self.assertTrue(np.isfinite(sigma).all())
 
     def test_kriging_constant_surface(self):
         z=np.full_like(self.z,17)
