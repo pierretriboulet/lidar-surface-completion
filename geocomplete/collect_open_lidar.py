@@ -154,7 +154,7 @@ def collect_one(spec, output, crop_m=512, resolution_m=1.0, max_candidates=30,
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("data/open-lidar"))
-    parser.add_argument("--crop-m", type=int, default=512)
+    parser.add_argument("--crop-m", type=int, default=400)
     parser.add_argument("--resolution-m", type=float, default=1.0)
     parser.add_argument("--max-candidates", type=int, default=30)
     args = parser.parse_args()
