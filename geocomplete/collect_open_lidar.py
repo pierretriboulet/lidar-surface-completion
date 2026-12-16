@@ -73,7 +73,7 @@ def list_copc_urls(prefix, limit=30, session=requests):
         response.raise_for_status()
         root = ET.fromstring(response.content)
         keys.extend(k for k in parse_s3_keys(response.content)
-                    if k.lower().endswith((".copc.laz", ".copc.las")))
+                    if k.lower().endswith((".copc.laz", ".copc.las", ".laz", ".las")))
         truncated = root.findtext(".//{*}IsTruncated") == "true"
         token = root.findtext(".//{*}NextContinuationToken")
         if not truncated or not token:
@@ -103,7 +103,9 @@ def collect_one(spec, output, crop_m=512, resolution_m=1.0, max_candidates=30,
     from pyproj import CRS
 
     expected = CRS.from_epsg(spec["epsg"])
-    for url in list_copc_urls(spec["prefix"], max_candidates):
+    urls = list_copc_urls(spec["prefix"], max_candidates)
+    print("S3 candidates for", spec["site"], len(urls), urls[:3], flush=True)
+    for url in urls:
         try:
             head = requests.head(url, timeout=30)
             head.raise_for_status()
