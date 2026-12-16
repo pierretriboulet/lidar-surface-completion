@@ -96,6 +96,20 @@ def rasterize_window(xyz, bounds, crop_m=512, cell_m=2):
     return grid
 
 
+def resolve_catalog_crs(actual, epsg):
+    """Use embedded CRS when present; otherwise rely on the curated project catalogue."""
+    from pyproj import CRS
+    expected = CRS.from_epsg(epsg)
+    if not expected.is_projected or any(
+        not np.isclose(axis.unit_conversion_factor, 1.0)
+        for axis in expected.axis_info[:2]
+    ):
+        raise ValueError("catalogue CRS must be projected in metres")
+    if actual is not None and actual.to_epsg() != epsg and not actual.equals(expected):
+        raise ValueError(f"embedded CRS {actual.to_string()} conflicts with catalogue EPSG:{epsg}")
+    return expected, actual is not None
+
+
 def collect_one(spec, output, crop_m=512, resolution_m=1.0, max_candidates=30,
                 min_points=10000, min_coverage=0.15):
     import laspy
@@ -111,13 +125,14 @@ def collect_one(spec, output, crop_m=512, resolution_m=1.0, max_candidates=30,
             head.raise_for_status()
             with CopcReader.open(url, http_num_threads=4) as reader:
                 actual = reader.header.parse_crs()
-                actual_epsg = actual.to_epsg() if actual is not None else None
-                if actual is None or actual_epsg != spec["epsg"] or not actual.is_projected:
-                    print("CRS mismatch:", actual_epsg, "expected", spec["epsg"], flush=True)
+                try:
+                    expected, embedded_crs = resolve_catalog_crs(actual, spec["epsg"])
+                except ValueError as exc:
+                    print("CRS mismatch:", str(exc), flush=True)
                     continue
-                if any(not np.isclose(a.unit_conversion_factor, 1.0) for a in actual.axis_info[:2]):
-                    print("Non-metric projected axes:", actual.axis_info, flush=True)
-                    continue
+                if not embedded_crs:
+                    print("COPC has no embedded CRS; using curated catalogue EPSG:",
+                          spec["epsg"], flush=True)
                 mins = np.asarray(reader.header.mins[:2], dtype=float)
                 maxs = np.asarray(reader.header.maxs[:2], dtype=float)
                 if np.any(maxs - mins < crop_m):
@@ -146,6 +161,8 @@ def collect_one(spec, output, crop_m=512, resolution_m=1.0, max_candidates=30,
                               content_length=head.headers.get("Content-Length"),
                               license=spec["license"], license_url=spec["license_url"],
                               attribution=spec["attribution"], epsg=spec["epsg"],
+                              embedded_crs=embedded_crs,
+                              crs_source="COPC header" if embedded_crs else CATALOG_URL,
                               crop_bounds=[float(lower[0]), float(lower[1]),
                                            float(upper[0]), float(upper[1])],
                               copc_resolution_m=resolution_m,
