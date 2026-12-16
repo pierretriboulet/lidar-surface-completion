@@ -51,7 +51,7 @@ python -m geocomplete.run --manifest data/sites.json --epochs 30 --output runs/m
 
 ## Ablations
 
-Repeat with identical seeds and manifests using --geometry 0, --direct, or --no-uncertainty, and distinct output folders. Repeat training seeds and report site-level results; avoid treating individual cells as independent samples. The direct variant retains the same input features and is an ablation of the residual connection, not a pure mask-only U-Net.
+Repeat with identical seeds and manifests using --geometry 0 (remove the gradient-consistency loss), --no-distance (remove the distance-to-observation feature), or --no-uncertainty, and distinct output folders. The gradient-loss ablation is not a removal of all geometric information: the distance feature remains unless --no-distance is also set. Repeat training seeds and report site-level results; avoid treating individual cells as independent samples. The direct variant, when run separately with --direct, removes the residual connection.
 
 ## Remaining research tasks
 
@@ -106,11 +106,35 @@ The collection script requests a 400 m square at 1 m COPC resolution and creates
 
 ```bash
 python -m geocomplete.collect_open_lidar --output data/open-lidar --crop-m 400 --resolution-m 1
-python -m geocomplete.run --manifest data/open-lidar/manifest.json --epochs 30 --tile 128 --width 16 --patterns random holes --keeps 0.1 0.4 0.7 --repeats 3 --patch-baseline --kriging --output runs/open-lidar-benchmark
+python -m geocomplete.run --manifest data/open-lidar/manifest.json --epochs 30 --tile 128 --width 16 --learning-rate 0.0003 --masks-per-tile 4 --augment --patterns random holes --keeps 0.1 0.4 0.7 --repeats 3 --patch-baseline --kriging --output runs/open-lidar-benchmark
 python -m geocomplete.analyze runs/open-lidar-benchmark/report.json --output runs/open-lidar-benchmark/analysis
-python -m geocomplete.ablate --manifest data/open-lidar/manifest.json --seeds 17 31 43 --variants hybrid dense no_geometry direct no_uncertainty --epochs 12 --tile 128 --width 16 --patterns random holes --keeps 0.1 0.4 --repeats 2 --output runs/open-lidar-ablations
+python -m geocomplete.ablate --manifest data/open-lidar/manifest.json --seeds 17 31 43 --variants hybrid dense no_gradient no_distance no_uncertainty --epochs 20 --tile 128 --width 16 --learning-rate 0.0003 --masks-per-tile 4 --augment --patterns random holes --keeps 0.1 0.4 --repeats 1 --output runs/open-lidar-ablations
 ```
 
 The automated workflow preserves the manifest and experiment reports as an artifact. Its multi-seed ablations are exploratory: 12 epochs and a small set of crops are not sufficient for a publication claim. The test regions are not used for checkpoint selection. Region-level bootstrap intervals remain descriptive when only a few independent test regions are available. Confirm licence terms and required attribution for each source before redistributing source-derived rasters.
 
 Dataset discovery and licensing references: [Open LiDAR Data catalogue](https://github.com/flai-ai/open-lidar-data), [AWS open bucket](https://registry.opendata.aws/open-lidar-data/). COPC remote reading uses the [laspy COPC reader](https://laspy.readthedocs.io/en/latest/api/laspy.copc.html).
+
+
+## First multi-region results (16 December 2026)
+
+The first nine-crop run completed, but it does **not** show a benefit from the current GeoUNet. The equal-region MAE averaged across four held-out test regions was:
+
+| Missingness | Observed | GeoUNet | IDW | Kriging | Local RBF |
+|---|---:|---:|---:|---:|---:|
+| Random | 10% | 1.157 m | 1.154 m | 1.087 m | **1.063 m** |
+| Random | 40% | 0.798 m | 0.795 m | 0.727 m | **0.713 m** |
+| Random | 70% | 0.689 m | 0.687 m | 0.631 m | **0.622 m** |
+| Holes | 10% | 6.840 m | 6.839 m | 6.803 m | **6.302 m** |
+| Holes | 40% | 3.262 m | 3.261 m | 3.072 m | **2.803 m** |
+| Holes | 70% | 2.197 m | 2.195 m | 2.010 m | **1.869 m** |
+
+These are equal-region means, not pooled-cell means. There are only four held-out regions (one 400 m crop each in the UK, France, Luxembourg and Spain); tiles and repeated masks within a region are not independent geographic replicates. The paired IDW-minus-GeoUNet improvement is slightly negative in every condition (about -0.9 to -2.4 mm), so the current network is effectively an IDW residual model that has not learned a useful correction. Local RBF is strongest on the equal-region average in all six conditions; kriging is generally second.
+
+The French and Luxembourg crops are much harder than the UK and Spanish crops, especially under large contiguous holes. This is a material domain/terrain shift, not evidence that one country is intrinsically harder. Vertical datums and acquisition/product differences still need independent verification before interpreting cross-source absolute elevation behavior.
+
+The initial 12-epoch ablations (three seeds, four configurations) likewise showed negligible differences between hybrid, dense, gradient-loss-disabled and uncertainty-disabled models. The former `no_geometry` label was imprecise: it removed only the gradient-consistency loss, not the distance feature. It is now named `no_gradient`, and a separate `no_distance` ablation has been added.
+
+The uncertainty head is not usable yet: raw mean predicted sigma was about 9.1 m and calibration on the two validation regions transferred poorly to test holes (calibrated 90% interval coverage was only about 50–61% on holes). Do not use the current uncertainty estimates operationally.
+
+The next run tests a lower learning rate, four fresh masks per training tile per epoch, dihedral augmentation, per-region prediction exports, and distinct distance-feature vs gradient-loss ablations. These are engineering changes to test whether the initial failure was caused by optimization/data scarcity; they do not justify a performance claim in advance.
