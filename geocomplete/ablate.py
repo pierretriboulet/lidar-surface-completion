@@ -20,6 +20,11 @@ def main():
     p.add_argument("--seeds",type=int,nargs="+",default=[17,31,43])
     p.add_argument("--variants",nargs="+",choices=list(VARIANTS),default=list(VARIANTS))
     p.add_argument("--epochs",type=int,default=30)
+    p.add_argument("--tile",type=int,default=128)
+    p.add_argument("--width",type=int,default=16)
+    p.add_argument("--patterns",nargs="+",default=["random","holes"])
+    p.add_argument("--keeps",type=float,nargs="+",default=[0.1,0.4])
+    p.add_argument("--repeats",type=int,default=2)
     p.add_argument("--device",default="cpu")
     p.add_argument("--resume",action="store_true")
     args=p.parse_args()
@@ -30,9 +35,9 @@ def main():
             dest=args.output/f"{variant}-{seed}"
             cmd=[sys.executable,"-m","geocomplete.run","--manifest",args.manifest,
                  "--output",str(dest),"--seed",str(seed),"--epochs",str(args.epochs),
+                 "--tile",str(args.tile),"--width",str(args.width),"--repeats",str(args.repeats),
+                 "--patterns",*args.patterns,"--keeps",*map(str,args.keeps),"--patch-baseline","--kriging",
                  "--device",args.device]+VARIANTS[variant]
-            if variant=="hybrid":
-                cmd+=["--patch-baseline","--kriging"]
             plan.append(dict(seed=seed,variant=variant,output=str(dest),command=cmd))
     plan_path=args.output/"plan.json"
     if args.resume and plan_path.exists() and json.loads(plan_path.read_text())!=plan:
