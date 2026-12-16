@@ -13,6 +13,7 @@ from geocomplete.acquire import validate_catalog
 from geocomplete.model import objective
 from geocomplete.infer import complete
 from geocomplete.collect_open_lidar import parse_s3_keys, rasterize_window, DATASETS
+from geocomplete.run import metrics
 
 class ResearchPipelineTests(unittest.TestCase):
     def setUp(self):
@@ -49,6 +50,16 @@ class ResearchPipelineTests(unittest.TestCase):
         self.assertTrue(supported.all())
         np.testing.assert_array_equal(prediction[self.o],self.z[self.o])
         self.assertTrue(np.isfinite(sigma).all())
+
+    def test_metric_suite_reports_bias_and_tail_error(self):
+        z=np.array([[1.,2.],[3.,4.]])
+        observed=np.array([[True,False],[False,True]])
+        p=z+1
+        result=metrics(z,p,observed)
+        self.assertEqual(result["bias_m"],1.)
+        self.assertEqual(result["mae_m"],1.)
+        self.assertEqual(result["p95_ae_m"],1.)
+        self.assertEqual(result["nrmse"],2.)
 
     def test_kriging_constant_surface(self):
         z=np.full_like(self.z,17)
