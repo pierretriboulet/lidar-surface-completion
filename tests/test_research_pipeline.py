@@ -13,7 +13,7 @@ from geocomplete.acquire import validate_catalog
 from geocomplete.model import objective
 from geocomplete.infer import complete
 from geocomplete.collect_open_lidar import parse_s3_keys, rasterize_window, DATASETS, resolve_catalog_crs
-from geocomplete.run import metrics
+from geocomplete.run import metrics, sample, augment
 
 class ResearchPipelineTests(unittest.TestCase):
     def setUp(self):
@@ -50,6 +50,16 @@ class ResearchPipelineTests(unittest.TestCase):
         self.assertTrue(supported.all())
         np.testing.assert_array_equal(prediction[self.o],self.z[self.o])
         self.assertTrue(np.isfinite(sigma).all())
+
+    def test_distance_ablation_and_spatial_augmentation(self):
+        x,y,v,o,_,_,_=sample(self.z,.4,"holes",17,torch.device("cpu"),use_distance=False)
+        self.assertEqual(torch.count_nonzero(x[:,2:3]),0)
+        ax,ay,av,ao=augment(x,y,v,o,np.random.default_rng(42))
+        self.assertEqual(ax.shape,x.shape)
+        self.assertEqual(ay.shape,y.shape)
+        self.assertEqual(av.shape,v.shape)
+        self.assertEqual(ao.shape,o.shape)
+        self.assertTrue(torch.equal(ao,ao.bool()))
 
     def test_metric_suite_reports_bias_and_tail_error(self):
         z=np.array([[1.,2.],[3.,4.]])
