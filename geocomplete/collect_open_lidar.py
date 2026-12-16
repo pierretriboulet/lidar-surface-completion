@@ -1,7 +1,7 @@
 """Collect small, reproducible multi-region samples from the public Open LiDAR Data COPC bucket.
 
 The catalogue is curated from flai-ai/open-lidar-data/README.md. COPC files are
-queried remotely (HTTP range requests); only selected 512 m crops are read.
+queried remotely (HTTP range requests); only selected 400 m crops are read.
 Each source has a distinct region split to avoid geographic leakage.
 """
 import argparse
@@ -110,7 +110,7 @@ def resolve_catalog_crs(actual, epsg):
     return expected, actual is not None
 
 
-def collect_one(spec, output, crop_m=512, resolution_m=1.0, max_candidates=30,
+def collect_one(spec, output, crop_m=400, resolution_m=1.0, max_candidates=30,
                 min_points=10000, min_coverage=0.15):
     import laspy
     from laspy.copc import Bounds, CopcReader
