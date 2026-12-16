@@ -36,7 +36,7 @@ def main():
             cmd=[sys.executable,"-m","geocomplete.run","--manifest",args.manifest,
                  "--output",str(dest),"--seed",str(seed),"--epochs",str(args.epochs),
                  "--tile",str(args.tile),"--width",str(args.width),"--repeats",str(args.repeats),
-                 "--patterns",*args.patterns,"--keeps",*map(str,args.keeps),"--patch-baseline","--kriging",
+                 "--patterns",*args.patterns,"--keeps",*map(str,args.keeps),"--kriging",
                  "--device",args.device]+VARIANTS[variant]
             plan.append(dict(seed=seed,variant=variant,output=str(dest),command=cmd))
     plan_path=args.output/"plan.json"
