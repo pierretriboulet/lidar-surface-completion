@@ -29,7 +29,12 @@ def predict(model,z,keep,pattern,seed,device):
 def metrics(z,p,observed,sigma=None):
     hidden=np.isfinite(z)&~observed
     e=(p-z)[hidden].astype(float)
-    result=dict(n=len(e),mae_m=float(np.abs(e).mean()),rmse_m=float(np.sqrt(np.mean(e**2))))
+    absolute=np.abs(e)
+    rmse=float(np.sqrt(np.mean(e**2)))
+    result=dict(n=len(e),mae_m=float(absolute.mean()),rmse_m=rmse,
+                bias_m=float(e.mean()),median_ae_m=float(np.median(absolute)),
+                p95_ae_m=float(np.quantile(absolute,0.95)),
+                nrmse=float(rmse/max(float(np.std(z[hidden])),1e-6)))
     gradients=[]
     for axis in (0,1):
         a,b=[slice(None)]*2,[slice(None)]*2
@@ -39,6 +44,7 @@ def metrics(z,p,observed,sigma=None):
         if pairs.any():
             gradients.extend(np.abs((p[a]-p[b])-(z[a]-z[b]))[pairs]/2)
     result["slope_mae"]=float(np.mean(gradients)) if gradients else None
+    result["gradient_mae_m_per_m"]=result["slope_mae"]
     if sigma is not None:
         s=np.maximum(sigma[hidden],1e-6)
         result["coverage_90"]=float(np.mean(np.abs(e)<=1.644854*s))
@@ -155,7 +161,7 @@ def run(args):
                                             idw=classical(z,o,"idw"))
     config={k:str(v) if isinstance(v,Path) else v for k,v in vars(args).items()}
     manifest=json.loads(Path(args.manifest).read_text()) if args.manifest else []
-    report=dict(config=config,site_regions={r["site"]:r.get("region",r["site"]) for r in manifest},
+    report=dict(config=config,data_provenance=manifest,site_regions={r["site"]:r.get("region",r["site"]) for r in manifest},
                 data_kind="synthetic" if manifest and all(r.get("synthetic") for r in manifest) else ("manifest" if manifest else "autzen-single-site"),
                 split_tiles={k:[name for name,_ in v] for k,v in splits.items()},
                 history=history,best_validation_mae=best,calibration=calibration,results=rows)
