@@ -12,7 +12,7 @@ from geocomplete.analyze import aggregate,paired_bootstrap
 from geocomplete.acquire import validate_catalog
 from geocomplete.model import objective
 from geocomplete.infer import complete
-from geocomplete.collect_open_lidar import parse_s3_keys, rasterize_window, DATASETS
+from geocomplete.collect_open_lidar import parse_s3_keys, rasterize_window, DATASETS, resolve_catalog_crs
 from geocomplete.run import metrics
 
 class ResearchPipelineTests(unittest.TestCase):
@@ -101,6 +101,13 @@ class ResearchPipelineTests(unittest.TestCase):
         self.assertEqual({x["split"] for x in DATASETS},{"train","val","test"})
         self.assertEqual(len({x["site"] for x in DATASETS}),len(DATASETS))
         self.assertTrue(all(x["license"] and x["license_url"] for x in DATASETS))
+
+    def test_catalog_crs_fallback_is_explicit(self):
+        crs,embedded=resolve_catalog_crs(None,3812)
+        self.assertEqual(crs.to_epsg(),3812)
+        self.assertFalse(embedded)
+        with self.assertRaises(ValueError):
+            resolve_catalog_crs(__import__("pyproj").CRS.from_epsg(4326),3812)
 
     def test_s3_listing_parser(self):
         xml=b'<ListBucketResult><Contents><Key>data/a.copc.laz</Key></Contents><Contents><Key>data/b.laz</Key></Contents></ListBucketResult>'
