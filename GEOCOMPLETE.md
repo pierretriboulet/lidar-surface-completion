@@ -65,7 +65,7 @@ Use synthetic terrains only for software checks. They do not establish effective
 python -m geocomplete.synthetic --size 32 --output data/synthetic
 python -m geocomplete.run --manifest data/synthetic/manifest.json --epochs 1 --tile 32 --width 8 --patterns random holes --keeps 0.4 --repeats 1 --kriging --patch-baseline --output runs/smoke
 python -m geocomplete.analyze runs/smoke/report.json --output runs/smoke/analysis
-python -m geocomplete.view runs/smoke/example_synthetic_test_holes_0.npz --output runs/smoke/diagnostics.png --html runs/smoke/3d.html
+python -m geocomplete.view runs/smoke/example_synthetic-test-urban_holes_0.npz --output runs/smoke/diagnostics.png --html runs/smoke/3d.html
 ```
 
 GitHub Actions runs unit tests and the synthetic pipeline. The workflow artifact is explicitly labeled as smoke-test output, not scientific evidence.
