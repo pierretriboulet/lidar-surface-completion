@@ -10,7 +10,7 @@ permissions:
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -34,22 +34,22 @@ jobs:
         run: >-
           python -m geocomplete.run
           --manifest data/open-lidar/manifest.json
-          --epochs 30 --tile 128 --width 16 --threads 2
+          --epochs 30 --tile 128 --width 16 --threads 2 --learning-rate 0.0003 --masks-per-tile 4 --augment
           --patterns random holes --keeps 0.1 0.4 0.7 --repeats 3
           --patch-baseline --kriging
           --output runs/open-lidar-benchmark
       - name: Statistical analysis
         run: python -m geocomplete.analyze runs/open-lidar-benchmark/report.json --output runs/open-lidar-benchmark/analysis
       - name: Diagnostic plots
-        run: python -m geocomplete.view runs/open-lidar-benchmark/example_random_1.npz --output runs/open-lidar-benchmark/diagnostics.png --html runs/open-lidar-benchmark/3d.html
+        run: python -m geocomplete.view runs/open-lidar-benchmark/example_uk_defra_2022_random_1.npz --output runs/open-lidar-benchmark/diagnostics.png --html runs/open-lidar-benchmark/3d.html
       - name: Controlled architecture ablations
         run: >-
           python -m geocomplete.ablate
           --manifest data/open-lidar/manifest.json
           --output runs/open-lidar-ablations
           --seeds 17 31 43
-          --variants hybrid dense no_geometry no_uncertainty
-          --epochs 12 --tile 128 --width 16
+          --variants hybrid dense no_gradient no_distance no_uncertainty
+          --epochs 20 --tile 128 --width 16 --learning-rate 0.0003 --masks-per-tile 4 --augment
           --patterns random holes --keeps 0.1 0.4 --repeats 1
       - uses: actions/upload-artifact@v4
         with:
