@@ -102,10 +102,10 @@ Inference expects a 2 m raster with NaN for missing observations. Overlapping ti
 
 The optional multi-region workflow discovers COPC files in the public Flai Open LiDAR Data S3 bucket and reads bounded crops through HTTP range queries. The curated catalogue uses independent survey regions across Belgium, Denmark, the Netherlands, France, Luxembourg, Spain and the United Kingdom. It records source object URL, ETag, last-modified time, provider attribution, licence reference, EPSG code, crop bounds and raster checksum. An S3 ETag is a source-version hint, not a cryptographic checksum; the generated raster SHA-256 is recorded separately.
 
-The collection script requests a 512 m square at 1 m COPC resolution and creates a 2 m highest-return DSM. All heights are treated as metres based on the source product conventions; verify the vertical datum and units before interpreting absolute elevations. This is a DSM completion benchmark, not a ground-only DTM benchmark or full 3D point-cloud completion task.
+The collection script requests a 400 m square at 1 m COPC resolution and creates a 2 m highest-return DSM. All heights are treated as metres based on the source product conventions; verify the vertical datum and units before interpreting absolute elevations. This is a DSM completion benchmark, not a ground-only DTM benchmark or full 3D point-cloud completion task.
 
 ```bash
-python -m geocomplete.collect_open_lidar --output data/open-lidar --crop-m 512 --resolution-m 1
+python -m geocomplete.collect_open_lidar --output data/open-lidar --crop-m 400 --resolution-m 1
 python -m geocomplete.run --manifest data/open-lidar/manifest.json --epochs 30 --tile 128 --width 16 --patterns random holes --keeps 0.1 0.4 0.7 --repeats 3 --patch-baseline --kriging --output runs/open-lidar-benchmark
 python -m geocomplete.analyze runs/open-lidar-benchmark/report.json --output runs/open-lidar-benchmark/analysis
 python -m geocomplete.ablate --manifest data/open-lidar/manifest.json --seeds 17 31 43 --variants hybrid dense no_geometry direct no_uncertainty --epochs 12 --tile 128 --width 16 --patterns random holes --keeps 0.1 0.4 --repeats 2 --output runs/open-lidar-ablations
