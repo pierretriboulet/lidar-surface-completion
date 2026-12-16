@@ -85,6 +85,7 @@ def run(args):
     args.output.mkdir(parents=True,exist_ok=True)
     signature=run_signature(args)
     start=0
+    report_path=args.output/("report.json" if args.evaluation_split=="test" else "validation_report.json")
     state_path=args.output/"last.pt"
     writer=None
     if args.resume or args.evaluate_only:
@@ -99,6 +100,12 @@ def run(args):
             raise FileNotFoundError(state_path)
     elif state_path.exists():
         raise FileExistsError("Output already contains a checkpoint; use --resume or a new directory")
+    if args.resume and start==args.epochs and not args.train_only and report_path.exists():
+        previous=json.loads(report_path.read_text())
+        if previous.get("signature")!=signature:
+            raise ValueError("Existing report does not match checkpoint")
+        print("Already completed:",report_path)
+        return
     if args.evaluate_only and start != args.epochs:
         raise ValueError("Finish the declared training schedule before evaluating")
     if args.tensorboard and not args.evaluate_only:

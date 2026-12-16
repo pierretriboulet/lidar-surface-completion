@@ -1,0 +1,31 @@
+name: GeoComplete V3 smoke
+on:
+  push:
+    branches: [research/geocomplete-colab-v3]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -r requirements-v2.txt
+      - run: python -m compileall -q geocomplete tests
+      - run: python -m unittest discover -s tests -v
+      - run: python -m geocomplete.synthetic --size 32 --output data/synthetic
+      - name: Train RBF model and resume from epoch checkpoint
+        run: |
+          python -m geocomplete.run --manifest data/synthetic/manifest.json --epochs 1 --tile 32 --width 8 --patterns random holes --keeps 0.4 --repeats 1 --base-method rbf --no-uncertainty --train-only --output runs/v3
+          python -m geocomplete.run --manifest data/synthetic/manifest.json --epochs 1 --tile 32 --width 8 --patterns random holes --keeps 0.4 --repeats 1 --base-method rbf --no-uncertainty --evaluate-only --evaluation-split val --output runs/v3
+          test -f runs/v3/validation_report.json
+          test ! -f runs/v3/report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v3-synthetic-smoke-only
+          path: runs/v3
