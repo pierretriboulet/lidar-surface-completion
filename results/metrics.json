@@ -1,4 +1,6 @@
 {
+  "framework": "NumPy prototype (pre-PyTorch migration)",
+  "status": "historical baseline; rerun required for PyTorch results",
   "seed": 17,
   "epochs": 24,
   "selected_epoch": 23,
@@ -41,7 +43,7 @@
       "hidden_cells": 977,
       "idw": {
         "mae_m": 0.9510871315262206,
-        "rmse_m": 1.870696267632356
+        "rmse_m": 1.870696267632514
       },
       "cnn": {
         "mae_m": 0.8919870857925647,

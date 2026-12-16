@@ -3,8 +3,10 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+import torch
+from torch.nn import functional as F
 
-from experiment import scores
+from experiment import resolve_device, scores, train
 from model import ResidualCNN
 from terrain import interpolate, make_examples, observation_mask, rasterize, read_autzen, spatial_split
 
@@ -61,34 +63,53 @@ class TerrainTests(unittest.TestCase):
 
 
 class NetworkTests(unittest.TestCase):
-    def test_gradients_of_both_convolutions_and_head(self):
-        rng = np.random.default_rng(42)
+    def test_model_starts_as_exact_idw_correction(self):
         model = ResidualCNN()
-        model.weights = [w.astype(np.float64) for w in model.weights]
-        model.weights[-2][:] = rng.normal(0, 0.2, len(model.weights[-2]))
-        patches = rng.normal(size=(4, 5, 5, 2))
-        derivative = rng.normal(size=4)
-        _, cache = model.forward(patches)
-        gradients = model.backward(cache, derivative)
-        for weight, gradient in zip(model.weights, gradients):
-            direction = rng.normal(size=weight.shape)
-            eps = 1e-6
-            weight += eps * direction
-            plus = model.forward(patches)[0] @ derivative
-            weight -= 2 * eps * direction
-            minus = model.forward(patches)[0] @ derivative
-            weight += eps * direction
-            self.assertAlmostEqual((plus - minus) / (2 * eps), (gradient * direction).sum(), places=6)
+        patches = torch.randn(4, 2, 5, 5)
+        prediction = model(patches)
+        self.assertEqual(tuple(prediction.shape), (4,))
+        torch.testing.assert_close(prediction, torch.zeros(4))
+
+    def test_two_convolutions_receive_gradients(self):
+        model = ResidualCNN()
+        patches = torch.randn(4, 2, 5, 5)
+        prediction = model(patches)
+        loss = (prediction - 0.3).square().mean()
+        loss.backward()
+        conv_layers = [layer for layer in model.modules() if isinstance(layer, torch.nn.Conv2d)]
+        self.assertEqual(len(conv_layers), 2)
+        for layer in conv_layers:
+            self.assertIsNotNone(layer.weight.grad)
+            self.assertTrue(torch.isfinite(layer.weight.grad).all())
 
     def test_training_can_learn_a_residual(self):
-        rng = np.random.default_rng(19)
+        torch.manual_seed(19)
         model = ResidualCNN()
-        patches = rng.normal(size=(20, 5, 5, 2)).astype(np.float32)
-        np.testing.assert_equal(model.predict(patches), np.zeros(20))
-        target = np.full(20, 0.5, np.float32)
-        for _ in range(50):
-            model.train_batch(patches, target)
-        self.assertLess(scores(model.predict(patches) - target)["mae_m"], 0.1)
+        patches = torch.randn(20, 2, 5, 5)
+        target = torch.full((20,), 0.5)
+        optimizer = torch.optim.Adam(model.parameters(), lr=0.01)
+        for _ in range(60):
+            optimizer.zero_grad(set_to_none=True)
+            loss = F.smooth_l1_loss(model(patches), target)
+            loss.backward()
+            optimizer.step()
+        self.assertLess(scores((model(patches) - target).detach().numpy())["mae_m"], 0.1)
+
+    def test_device_auto_and_cpu(self):
+        self.assertEqual(resolve_device("cpu").type, "cpu")
+        self.assertIn(resolve_device("auto").type, ("cpu", "cuda", "mps"))
+
+    def test_training_loop_runs_on_cpu(self):
+        y, x = np.mgrid[:24, :24]
+        surface = (0.12 * x + 0.07 * y + 0.8 * np.sin(x / 4)).astype(float)
+        training, validation = surface[:, :14], surface[:, 14:19]
+        model, selected_epoch, validation_mae = train(
+            training, validation, epochs=2, seed=17,
+            device=resolve_device("cpu"), batch_size=64
+        )
+        self.assertIsInstance(model, ResidualCNN)
+        self.assertGreaterEqual(selected_epoch, 0)
+        self.assertTrue(np.isfinite(validation_mae))
 
 
 if __name__ == "__main__":
