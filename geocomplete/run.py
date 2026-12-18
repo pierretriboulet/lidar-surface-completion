@@ -193,6 +193,8 @@ def run(args):
         methods.append("kriging")
     if patch is not None:
         methods.append("patch_cnn")
+    from .paired import paired_bands
+    bands=[]
     rows=[]
     for i,(name,z) in enumerate(splits[args.evaluation_split]):
         for j,pattern in enumerate(args.patterns):
@@ -209,6 +211,9 @@ def run(args):
                             estimate=patch.predict(z,o)
                         else:
                             estimate=classical(z,o,method)
+                        if method=="rbf":
+                            for band in paired_bands(z,o,estimate,p):
+                                bands.append(dict(tile=name,pattern=pattern,keep=keep,repeat=repeat,**band))
                         m=metrics(z,estimate,o,s if method=="geounet" and not args.no_uncertainty else None)
                         if method=="geounet" and calibration is not None:
                             h=np.isfinite(z)&~o
@@ -228,7 +233,7 @@ def run(args):
     report=dict(evaluation_split=args.evaluation_split,signature=signature,config=config,data_provenance=manifest,site_regions={r["site"]:r.get("region",r["site"]) for r in manifest},
                 data_kind="synthetic" if manifest and all(r.get("synthetic") for r in manifest) else ("manifest" if manifest else "autzen-single-site"),
                 split_tiles={k:[name for name,_ in v] for k,v in splits.items()},
-                history=history,best_validation_mae=best,calibration=calibration,results=rows)
+                history=history,best_validation_mae=best,calibration=calibration,results=rows,paired_bands=bands)
     report_path=args.output/("report.json" if args.evaluation_split=="test" else "validation_report.json")
     atomic_json(report,report_path)
     print("Wrote",report_path)
