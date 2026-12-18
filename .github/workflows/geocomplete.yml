@@ -1,0 +1,70 @@
+name: GeoComplete validation
+on:
+  push:
+    branches: [research/geocomplete-v2]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -r requirements-v2.txt
+      - run: python -m compileall -q geocomplete tests
+      - run: python -m unittest discover -s tests -v
+      - run: python -m geocomplete.synthetic --size 32 --output data/synthetic
+      - run: python -m geocomplete.run --manifest data/synthetic/manifest.json --epochs 1 --tile 32 --width 8 --patterns random holes --keeps 0.4 --repeats 1 --kriging --patch-baseline --output runs/smoke
+      - run: python -m geocomplete.analyze runs/smoke/report.json --output runs/smoke/analysis
+      # Real airborne LiDAR fixture, not synthetic terrain. This remains a
+      # single-site engineering smoke test, not a geographic generalization study.
+      - run: python -m geocomplete.run --autzen data/autzen_trim.las --epochs 2 --tile 64 --width 8 --patterns random holes --keeps 0.1 0.4 --repeats 1 --output runs/autzen-real-smoke
+      - run: python -m geocomplete.view runs/autzen-real-smoke/example_autzen-test_random_0.npz --output runs/autzen-real-smoke/diagnostics.png --html runs/autzen-real-smoke/3d.html
+      # Validate 400 m crops and catalogue-supplied EPSG metadata when COPC omits CRS.
+      - name: Discover and crop public COPC LiDAR surveys (400 m windows)
+        run: python -m geocomplete.collect_open_lidar --output data/open-lidar --crop-m 400 --resolution-m 1
+      - name: Multi-region benchmark
+        run: >-
+          python -m geocomplete.run
+          --manifest data/open-lidar/manifest.json
+          --epochs 30 --tile 128 --width 16 --threads 2 --learning-rate 0.0003 --masks-per-tile 4 --augment
+          --patterns random holes --keeps 0.1 0.4 0.7 --repeats 3
+          --patch-baseline --kriging
+          --output runs/open-lidar-benchmark
+      - name: Statistical analysis
+        run: python -m geocomplete.analyze runs/open-lidar-benchmark/report.json --output runs/open-lidar-benchmark/analysis
+      - name: Diagnostic plots
+        run: python -m geocomplete.view runs/open-lidar-benchmark/example_uk_defra_2022_random_1.npz --output runs/open-lidar-benchmark/diagnostics.png --html runs/open-lidar-benchmark/3d.html
+      - name: Controlled architecture ablations
+        run: >-
+          python -m geocomplete.ablate
+          --manifest data/open-lidar/manifest.json
+          --output runs/open-lidar-ablations
+          --seeds 17 31 43
+          --variants hybrid dense no_gradient no_distance no_uncertainty
+          --epochs 20 --tile 128 --width 16 --learning-rate 0.0003 --masks-per-tile 2 --augment
+          --patterns random holes --keeps 0.1 0.4 --repeats 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-smoke-results-not-scientific-evidence
+          path: runs/smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          name: real-autzen-lidar-engineering-smoke-test
+          path: runs/autzen-real-smoke
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: geocomplete-multi-region-research-results
+          path: |
+            data/open-lidar/manifest.json
+            runs/open-lidar-benchmark
+            runs/open-lidar-ablations
+          retention-days: 60
