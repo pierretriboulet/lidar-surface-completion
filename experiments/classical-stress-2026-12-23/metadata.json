@@ -1,0 +1,17 @@
+{
+  "data_kind": "synthetic",
+  "size": 32,
+  "terrains_per_kind": 4,
+  "repeats": 3,
+  "seed": 17,
+  "cell_m": 2,
+  "numpy": "2.3.5",
+  "scipy": "1.17.0",
+  "methods": [
+    "nearest",
+    "idw",
+    "rbf",
+    "kriging",
+    "local_affine"
+  ]
+}
