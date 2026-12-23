@@ -13,6 +13,14 @@ How accurately can a convolutional network reconstruct a LiDAR surface when 60% 
 
 The CNN reduced mean absolute error by **6.5%**. It improved on IDW under each of three random masks on the same held-out strip. Each mask hides 977 of the 1,629 measured test cells. The three masks share locations, so they represent repeated measurements on a single site. [Full per-mask results](results/metrics.json)
 
+## GeoComplete: ongoing research
+
+The CPU results above remain the original single-site benchmark. The research branch extends the question to realistic missingness patterns, geographically separated datasets, and residual U-Nets trained over classical interpolators.
+
+- [GeoComplete V3 — research protocol and limitations](https://github.com/pierretriboulet/lidar-surface-completion/blob/research/geocomplete-colab-v3/V3.md)
+- [Synthetic interpolation stress test, 23 December 2026](https://github.com/pierretriboulet/lidar-surface-completion/blob/research/geocomplete-colab-v3/experiments/classical-stress-2026-12-23/README.md): five interpolators, 324 masked synthetic surfaces, distance-stratified error. This is diagnostic evidence on simulated surfaces, not new real-LiDAR performance.
+- [Open the audited V3 Colab notebook](https://colab.research.google.com/github/pierretriboulet/lidar-surface-completion/blob/research/geocomplete-colab-v3/notebooks/GeoComplete_V3_Colab.ipynb) to run the validation-first GPU campaign. Final test evaluation is disabled by default.
+
 ## Reproduce the experiment
 
 From the repository root, using Python 3.12 and a CPU, run the following commands.
