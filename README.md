@@ -13,6 +13,25 @@ How accurately can a convolutional network reconstruct a LiDAR surface when 60% 
 
 The CNN reduced mean absolute error by **6.5%**. It improved on IDW under each of three random masks on the same held-out strip. Each mask hides 977 of the 1,629 measured test cells. The three masks share locations, so they represent repeated measurements on a single site. [Full per-mask results](results/metrics.json)
 
+## Does the CNN still help when gaps cluster?
+
+**The advantage disappears on average when missing cells form bands or blocks.**
+With the same 652 visible measurements per mask, the mean distance from a hidden cell to its nearest observation rises from 2.36 m under random sampling to 7.14 m for bands.
+
+![Example observation masks and pooled mean absolute error for IDW and the residual CNN](results/robustness.png)
+
+| Sampling pattern | IDW MAE | CNN MAE | MAE reduction | Masks where CNN wins |
+| --- | ---: | ---: | ---: | ---: |
+| Random cells | 0.952 m | **0.886 m** | +6.91% | 20/20 |
+| 8 m horizontal bands | **1.940 m** | 1.963 m | −1.19% | 3/20 |
+| 12 × 12 m blocks | **1.807 m** | 1.816 m | −0.50% | 7/20 |
+
+Run `python robustness.py` after installing the dependencies. The script trains once with random masks, freezes the validation-selected model (epoch 23), then evaluates 20 seeds per pattern on the same eastern strip. The first three random masks reproduce the original benchmark. For structured masks, the script shifts the grouping grid, shuffles groups and samples the final group partially to match the observation budget. Adjacent groups can merge into larger gaps.
+
+Each comparison scores both methods on the same 977 hidden cells per mask. Positive reduction means lower CNN error. The patterns can hide different terrain, so the comparison cannot isolate distance as the cause. These simulated gaps on one real survey do not establish performance on new sites or actual sensor occlusions.
+
+[Per-mask MAE, RMSE, 95th percentile absolute error and nearest-observation distance](results/robustness.json) · [Evaluation code](robustness.py)
+
 ## GeoComplete: ongoing research
 
 The CPU results above remain the original single-site benchmark. The research branch extends the question to realistic missingness patterns, geographically separated datasets, and residual U-Nets trained over classical interpolators.
