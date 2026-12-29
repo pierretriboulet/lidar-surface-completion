@@ -32,6 +32,12 @@ Each comparison scores both methods on the same 977 hidden cells per mask. Posit
 
 [Per-mask MAE, RMSE, 95th percentile absolute error and nearest-observation distance](results/robustness.json) · [Evaluation code](robustness.py)
 
+### Does the CNN also reduce large errors?
+
+On all 20 random masks the CNN lowers MAE, but it lowers the 95th percentile of absolute error on only 17. The largest disagreement occurs on block mask `200027`. MAE drops by 0.98 cm while the 95th percentile rises by 35 cm. This percentile describes the magnitude of errors near the upper end of the distribution, not the maximum error.
+
+[Compare all three metrics and inspect six masks with lower MAE and higher P95](results/mask_report.md). Run `python mask_report.py` to reproduce the report offline from the committed measurements with just the Python standard library. To refresh it after running `robustness.py`, use `python mask_report.py > results/mask_report.md`.
+
 ## GeoComplete: ongoing research
 
 The CPU results above remain the original single-site benchmark. The research branch extends the question to realistic missingness patterns, geographically separated datasets, and residual U-Nets trained over classical interpolators.
